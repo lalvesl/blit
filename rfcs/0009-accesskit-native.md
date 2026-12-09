@@ -71,6 +71,9 @@ winit adapter, which `desktop` already builds on.
 - Bounds are the node's visible part in physical pixels relative to the window,
   and a node clipped away entirely is marked hidden. Focus is the focused node,
   or the root when none is.
+- The feature is on by default, and on Linux it adds a D-Bus stack (`zbus`, `atspi`
+  through `accesskit_unix`) to every build. Opt out with `default-features = false`
+  on the `blit-desktop` dependency.
 - `Separator` and `Splitter` both map to accesskit's `Splitter`, which has no
   separate separator role. `SetValue` requests become `SetText` or `SetNumber`
   by payload; accesskit actions blit has no counterpart for are dropped.
