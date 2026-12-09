@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>blit video</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #18181e; color: #ebebf0; font: 14px system-ui, sans-serif; }
+  #canvas { display: block; width: 100vw; height: 100vh; outline: none; }
+  #source { position: fixed; right: 20px; top: 24px; }
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="0"></canvas>
+<label id="source">source <input type="file" accept="video/*"></label>
+<script type="module">
+  // ?src=url plays a url, ?size=1080 or ?size=480 sets the frame size of the composited video,
+  // ?stats=1 reports the time spent in frame callbacks to /stats on the server that served the page
+  const params = new URLSearchParams(location.search);
+  const sizes = { 480: [854, 480], 720: [1280, 720], 1080: [1920, 1080] };
+  window.blitCompositedSize = sizes[params.get("size")] ?? [640, 360];
+
+  // a generated source, no media file needed: a canvas moving at 30 fps, as a stream
+  const source = document.createElement("canvas");
+  [source.width, source.height] = [640, 360];
+  const draw = source.getContext("2d");
+  const paint = (time) => {
+    const t = time / 1000;
+    const gradient = draw.createLinearGradient(0, 0, source.width, source.height);
+    gradient.addColorStop(0, `hsl(${(t * 40) % 360} 80% 55%)`);
+    gradient.addColorStop(1, `hsl(${(t * 40 + 120) % 360} 80% 35%)`);
+    draw.fillStyle = gradient;
+    draw.fillRect(0, 0, source.width, source.height);
+    draw.fillStyle = "#fff";
+    draw.beginPath();
+    draw.arc(320 + Math.cos(t * 2) * 200, 180 + Math.sin(t * 3) * 100, 40, 0, Math.PI * 2);
+    draw.fill();
+    draw.font = "48px monospace";
+    draw.fillText(t.toFixed(2), 24, 64);
+  };
+  setInterval(() => paint(performance.now()), 1000 / 30);
+  const stream = source.captureStream(30);
+
+  const stats = { raf: 0, video: 0, frames: 0 };
+  if (params.get("stats")) {
+    const timed = (key, callback) => (...args) => {
+      const start = performance.now();
+      try { return callback(...args); } finally { stats[key] += performance.now() - start; }
+    };
+    const raf = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (callback) => raf(timed("raf", (...args) => { stats.frames++; callback(...args); }));
+    const rvfc = HTMLVideoElement.prototype.requestVideoFrameCallback;
+    HTMLVideoElement.prototype.requestVideoFrameCallback = function (callback) {
+      return rvfc.call(this, timed("video", callback));
+    };
+  }
+
+  const { default: init } = await import("./pkg/video.js");
+  const attach = (url) => {
+    for (const element of window.blitVideos) { element.srcObject = null; element.src = url; }
+  };
+  await init();
+  for (const element of window.blitVideos) element.srcObject = stream;
+  if (params.get("src")) attach(params.get("src"));
+  document.querySelector("input").addEventListener("change", (event) => {
+    const file = event.target.files[0];
+    if (file) attach(URL.createObjectURL(file));
+  });
+  if (params.get("stats")) {
+    const wait = Number(params.get("stats")) || 10;
+    setTimeout(() => {
+      const copy = { ...stats };
+      Object.keys(copy).forEach((key) => { copy[key] = +(copy[key] / wait).toFixed(2); });
+      fetch(`/stats?size=${params.get("size")}&per_second=${JSON.stringify(copy)}`);
+    }, wait * 1000);
+  }
+</script>
+</body>
+</html>

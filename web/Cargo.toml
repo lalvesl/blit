@@ -36,6 +36,7 @@ web-sys = { version = "0.3", features = [
     "HtmlCanvasElement",
     "HtmlElement",
     "HtmlMediaElement",
+    "MediaStream",
     "HtmlTextAreaElement",
     "HtmlVideoElement",
     "ImageData",
@@ -63,6 +64,10 @@ blit-gui-widget.workspace = true
 
 [[example]]
 name = "hello"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "video"
 crate-type = ["cdylib"]
 
 [lints]
