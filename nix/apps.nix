@@ -71,7 +71,8 @@ let
     export ANDROID_SDK_ROOT="$ANDROID_HOME"
     ANDROID_NDK_ROOT="$(echo "$ANDROID_HOME"/ndk/*)"
     export ANDROID_NDK_ROOT ANDROID_NDK_HOME="$ANDROID_NDK_ROOT"
-    export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+    cmdline_tools="$(echo "$ANDROID_HOME"/cmdline-tools/*/bin)"
+    export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$cmdline_tools:$PATH"
   '';
 
   tests = {

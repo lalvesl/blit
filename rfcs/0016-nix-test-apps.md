@@ -162,6 +162,46 @@ process-tree trap if that fails.
 - [x] `nix run .#test-x11` passes under Xvfb with winit on X11.
 - [x] `nix run .#test-wayland` passes under headless sway with winit on Wayland.
 - [x] `nix run .#build-android` produces an APK.
-- [ ] `nix run .#test-android` passes in the emulator.
+- [x] `nix run .#test-android` passes in the emulator (x86_64, API 34, KVM).
 - [x] No leftover processes after pass or failure.
-- [ ] `nix run .#test` passes.
+- [x] `nix run .#test` passes.
+
+## Implementation notes
+
+Measured on the development machine (8 cores, KVM, warm cargo and nix caches
+unless noted), `CARGO_BUILD_JOBS=6`:
+
+| app             | result | time |
+| --------------- | ------ | ---- |
+| `test`          | pass   | 96 s |
+| `test-wasm`     | pass   | 4 s after the 42 s wasm build; 840 colours first frame, 839 after the click; wasm 458581 B, 430595 B after wasm-opt, 185724 B gzipped |
+| `test-x11`      | pass   | 4 s after the 65 s release build; 3857 colours |
+| `test-wayland`  | pass   | 3 s; 4085 colours |
+| `build-android` | pass   | 86 s; APK 9.0 MB (aarch64 + x86_64) |
+| `test-android`  | pass   | 53 s with the SDK in the store; the first run downloaded about 2.7 GiB and took 13 min to realise the SDK |
+
+- **The Android test found a bug in the RFC 0012 glue.** `Session` pumped the
+  event loop once with a zero timeout and expected the first `resumed`
+  event inside that pump. On Android the native window, and so `resumed`,
+  arrives later: the app panicked with "event loop did not resume" and the
+  activity closed. `Session::with_builder` now keeps pumping (50 ms) until the
+  runner exists. On the desktop targets the first pump already creates it, so
+  the loop body never runs. This is the only change to library code.
+- A passing colour count is not enough on Android: the first screenshots of a
+  started activity are a half-drawn splash with 10 colours. The test waits
+  for the tile colours of `examples/android`, and fails if they never show.
+- The demo draws under the status bar on Android: the safe area is not applied
+  by the app, see the "Safe areas" remaining item of RFC 0012.
+- The wayland run prints no clipboard message and the X11 run prints
+  "clipboard is unavailable, only wayland sessions have one", which confirms
+  the backend winit picked in each.
+- `cargo-apk` copies an `-unaligned.apk` next to the signed one; the script
+  takes the exact `blit-android-demo.apk` (an earlier version copied the
+  unaligned one and the device rejected it as unsigned).
+
+## Remaining
+
+- The wgpu backend is not exercised by any app (needs lavapipe or a GPU).
+- No apps for aarch64-linux hosts, macOS, iOS, Windows.
+- `examples/android` is not linted by `nix run .#test` (clippy for the
+  android target needs the cross toolchain).

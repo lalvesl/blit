@@ -9,6 +9,12 @@ export ANDROID_ADB_SERVER_PORT=$((console + 2000))
 serial="emulator-$console"
 on_exit() {
     adb -s "$serial" emu kill >/dev/null 2>&1 || true
+    # the emulator restarts the adb server while it shuts down, so stop it last
+    for _ in $(seq 30); do
+        pgrep -f "qemu.*-avd blit" >/dev/null || break
+        sleep 1
+    done
+    pkill -f "qemu.*-avd blit" || true
     adb kill-server >/dev/null 2>&1 || true
 }
 
@@ -44,11 +50,17 @@ adb -s "$serial" logcat -c
 adb -s "$serial" install -r "$out/blit-android-demo.apk" | tee "$out/install.log"
 adb -s "$serial" shell am start -W -n "$package/$activity" | tee "$out/start.log"
 
-for _ in $(seq 40); do
+# the app draws six flat tiles, their colours (examples/android/src/lib.rs) must be on screen
+has_tiles() {
+    local found
+    found="$(magick "$1" -unique-colors txt:- | grep -ci "#4682F5\|#EB5A5A\|#5AC878\|#F0BE46")"
+    [ "$found" -ge 3 ]
+}
+for _ in $(seq 60); do
     adb -s "$serial" exec-out screencap -p >"$out/screenshot.png" || true
     # the launcher is colourful too: the colours only count while our activity is on top
     if adb -s "$serial" shell dumpsys activity activities | grep -q "ResumedActivity.*$package" \
-        && [ -s "$out/screenshot.png" ] && check-colors "$out/screenshot.png" 8 >/dev/null 2>&1; then
+        && [ -s "$out/screenshot.png" ] && has_tiles "$out/screenshot.png"; then
         break
     fi
     sleep 2
@@ -61,4 +73,5 @@ if grep -q "FATAL EXCEPTION\|Fatal signal" "$out/logcat.txt"; then
     exit 1
 fi
 check-colors "$out/screenshot.png" 8
+has_tiles "$out/screenshot.png" || { echo "error: the coloured tiles of the app are not on screen" >&2; exit 1; }
 echo "screenshot $out/screenshot.png"
