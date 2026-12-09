@@ -75,7 +75,11 @@ struct Reader<'a> {
 
 impl Reader<'_> {
     fn skip_separators(&mut self) {
-        while self.data.get(self.at).is_some_and(|&byte| byte.is_ascii_whitespace() || byte == b',') {
+        while self
+            .data
+            .get(self.at)
+            .is_some_and(|&byte| byte.is_ascii_whitespace() || byte == b',')
+        {
             self.at += 1;
         }
     }
@@ -128,7 +132,10 @@ impl Reader<'_> {
 
 /// parses the `d` attribute of a path into absolute segments
 pub fn parse(d: &str) -> Result<Vec<Segment>, Error> {
-    let mut reader = Reader { data: d.as_bytes(), at: 0 };
+    let mut reader = Reader {
+        data: d.as_bytes(),
+        at: 0,
+    };
     let mut out = Vec::new();
     let (mut x, mut y) = (0.0f32, 0.0f32);
     let (mut start_x, mut start_y) = (0.0f32, 0.0f32);
@@ -238,10 +245,10 @@ pub fn path_data(svg: &str) -> Vec<String> {
             break;
         };
         let tag = &rest[..end];
-        if tag.starts_with(|c: char| c.is_ascii_whitespace()) {
-            if let Some(value) = attribute(tag, "d") {
-                out.push(value.to_owned());
-            }
+        if tag.starts_with(|c: char| c.is_ascii_whitespace())
+            && let Some(value) = attribute(tag, "d")
+        {
+            out.push(value.to_owned());
         }
         rest = &rest[end..];
     }
@@ -331,6 +338,9 @@ pub fn generate(name: &str, svg: &str) -> Result<String, Error> {
     }
     code.push_str("];\n");
     let [x, y, width, height] = view_box(svg).unwrap_or([0.0, 0.0, 0.0, 0.0]);
-    let _ = writeln!(code, "pub const {upper}_VIEW_BOX: [f32; 4] = [{x:?}, {y:?}, {width:?}, {height:?}];");
+    let _ = writeln!(
+        code,
+        "pub const {upper}_VIEW_BOX: [f32; 4] = [{x:?}, {y:?}, {width:?}, {height:?}];"
+    );
     Ok(code)
 }

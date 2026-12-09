@@ -40,7 +40,10 @@ fn smooth_curves_reflect_the_previous_control_point() {
     let segments = parse("M0 0 C1 1 2 1 3 0 S5 -1 6 0 Q7 1 8 0 T10 0").unwrap();
     assert_eq!(segments[2], Segment::Cubic([4.0, -1.0, 5.0, -1.0, 6.0, 0.0]));
     assert_eq!(segments[4], Segment::Quad([9.0, -1.0, 10.0, 0.0]));
-    assert_eq!(parse("M0 0 S1 1 2 0").unwrap()[1], Segment::Cubic([0.0, 0.0, 1.0, 1.0, 2.0, 0.0]));
+    assert_eq!(
+        parse("M0 0 S1 1 2 0").unwrap()[1],
+        Segment::Cubic([0.0, 0.0, 1.0, 1.0, 2.0, 0.0])
+    );
 }
 
 #[test]
@@ -63,7 +66,10 @@ fn reads_paths_and_view_box_from_a_document() {
     assert_eq!(path_data(CHECK).len(), 2);
     assert_eq!(path_data("<pathology d=\"M0 0\"/>"), Vec::<String>::new());
     assert_eq!(view_box(CHECK), Some([0.0, 0.0, 24.0, 24.0]));
-    assert_eq!(view_box("<svg width=\"16px\" height=\"8\"></svg>"), Some([0.0, 0.0, 16.0, 8.0]));
+    assert_eq!(
+        view_box("<svg width=\"16px\" height=\"8\"></svg>"),
+        Some([0.0, 0.0, 16.0, 8.0])
+    );
 }
 
 #[test]

@@ -150,12 +150,16 @@ dependencies = [
  "blit-desktop",
  "blit-gui",
  "blit-gui-widget",
+ "blit-image-native",
+ "blit-svg-path",
  "blit-text-parley",
  "blit-tui",
  "blit-ui",
  "blit-wgpu",
  "blit-widget",
  "bytemuck",
+ "jpeg-encoder",
+ "png",
  "wgpu",
 ]
 

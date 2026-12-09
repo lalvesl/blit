@@ -13,7 +13,8 @@ const MAX_SIDE: f32 = 8192.0;
 ///
 /// text is not rendered because no fonts are loaded
 pub(crate) fn rasterize(bytes: &[u8], hint: SizeHint) -> Result<Decoded, LoadError> {
-    let tree = usvg::Tree::from_data(bytes, &usvg::Options::default(), &usvg::Resolvers::default()).map_err(|_| LoadError::Invalid)?;
+    let tree = usvg::Tree::from_data(bytes, &usvg::Options::default(), &usvg::Resolvers::default())
+        .map_err(|_| LoadError::Invalid)?;
     let natural = tree.size();
     let mut scale = match hint.physical {
         Some(size) => (size.width as f32 / natural.width()).min(size.height as f32 / natural.height()),

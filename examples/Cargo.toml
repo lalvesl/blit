@@ -14,7 +14,11 @@ wgpu = ["blit-desktop/wgpu", "dep:blit-wgpu", "dep:wgpu", "dep:bytemuck"]
 [lib]
 path = "demo.rs"
 
+[build-dependencies]
+blit-svg-path.workspace = true
+
 [dependencies]
+blit-image-native = { workspace = true, features = ["svg"] }
 blit.workspace = true
 blit-widget.workspace = true
 blit-desktop = { path = "../desktop", default-features = false }
@@ -29,6 +33,10 @@ blit-text-parley.workspace = true
 [target.'cfg(unix)'.dependencies]
 blit-tui = { path = "../tui" }
 
+[dev-dependencies]
+jpeg-encoder = "0.7.1"
+png = "0.18.1"
+
 [[example]]
 name = "desktop-demo"
 path = "desktop.rs"
@@ -36,6 +44,10 @@ path = "desktop.rs"
 [[example]]
 name = "image-demo"
 path = "image.rs"
+
+[[example]]
+name = "loader-demo"
+path = "loader.rs"
 
 [[example]]
 name = "tui-demo"
