@@ -164,4 +164,5 @@ and need no loader at all. Recommended for UI icon sets.
   encoders and decoders are built with `opt-level = 3` through
   `[profile.dev.package.*]` in the workspace manifest, which brings the 4K
   tests from about 8 s to about 2 s each in a debug build. Only `icon.svg`
-  (text) remains under `tests/fixtures`.
+  (text) remains under `tests/fixtures`. The loader example
+  encodes its PNG and JPEG at startup with the same two crates (dev-dependencies of the examples package).
