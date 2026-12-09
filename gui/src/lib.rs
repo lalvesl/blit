@@ -10,6 +10,7 @@ pub mod color;
 pub mod damage;
 pub mod display_list;
 pub mod image;
+pub mod loader;
 pub mod mesh;
 pub mod path;
 pub mod rectangle;

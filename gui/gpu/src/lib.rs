@@ -106,6 +106,12 @@ impl blit_gui::Context for Renderer {
     }
 }
 
+impl blit_gui::loader::ImageSink for Renderer {
+    fn create_image(&mut self, data: ImageData) -> ImageHandle {
+        Renderer::create_image(self, data)
+    }
+}
+
 impl Renderer {
     pub fn push_clip(&mut self, area: LogicalRect, radius: BorderRadius) {
         self.paint_clips.push(self.paint_clip);
