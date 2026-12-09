@@ -2,7 +2,7 @@
 
 |                |                                          |
 | -------------- | ---------------------------------------- |
-| **Status**     | PLANNED                                  |
+| **Status**     | IMPLEMENTED                                |
 | **Area**       | `gui`, `web`, `desktop` |
 | **Branch**     | `feat/video` (base `feat/image-mutable`) |
 | **Depends on** | 0002, 0004 |
@@ -56,6 +56,65 @@ Playback controls are ordinary widgets calling methods on `VideoHandle`
 
 ## Done when
 
-- [ ] Web example with Overlay and Composited modes side by side.
-- [ ] Native example feeding generated frames.
-- [ ] Measured CPU cost of Composited mode at 480p and 1080p in the PR.
+- [x] Web example with Overlay and Composited modes side by side (`web/examples/video.rs`, page `web/video.html`).
+- [x] Native example feeding generated frames (`examples/video.rs`).
+- [x] Measured CPU cost of Composited mode at 480p and 1080p, see Implementation notes.
+
+## Implementation notes
+
+- **Widget.** `blit_gui::video::{Video, VideoHandle, VideoMode}`. `Video` is sized like an `Image` of the
+  handle's frame size and defaults to `ImageFit::Contain` and `VideoMode::Overlay`. Its paint callback asks
+  the context through a new provided method, `blit_gui::Context::place_video(video, area, fit, mode) -> bool`.
+  A host that shows the video itself returns true and nothing is painted; the default returns false and the
+  widget paints the handle's image like an `Image`. Hence native (CPU, wgpu, desktop) needs no code and
+  Overlay falls back to Composited there. A new paint command was rejected: every backend, including the
+  `desktop` forwarding impls, would have had to implement it, and the web context's blanket `Paint<T>`
+  forwarding could not override it.
+- **Handle.** `VideoHandle` wraps the `ImageHandle` and shared state (`Rc` of cells, `no_std`). The app calls
+  `play`, `pause`, `seek`, `set_muted`, `set_volume`, `set_looping`; the host applies them (a revision
+  counter tells it that something changed, `take_seek` hands over the pending seek) and reports back with
+  `report(position, duration, ended)`, read through `position`, `duration`, `is_ended`. Controls do not wake
+  the host: from outside a build, request a frame. Playing an ended video seeks to 0 first.
+- **Native.** The app decodes and calls `update_image` on `handle.image()`, as `examples/video.rs` does with a
+  generated pattern at 30 frames per second and a clock it advances itself. Compiled for the CPU and wgpu
+  features and run for 10 seconds on this machine without a crash, but not inspected visually.
+- **Web, Overlay.** `WebContext::create_video(HtmlVideoElement, Size<u32>)` registers an element the page
+  already configured (`src`, `srcObject`, ...); the size is the frame size and natural size. After painting
+  each frame the host sets the element's CSS: `position: fixed` at the widget's area (canvas rect plus
+  logical-to-css scale), `object-fit` from the fit, `pointer-events: none` so blit keeps the input, and a
+  `clip-path: inset(... round ...)` for the intersection of all clips in force at paint time. The host tracks
+  that stack itself (`web/src/video.rs`, unit tested), the rounded corners are those of the clip that is the
+  visible edge, otherwise square. Elements of widgets that were not painted are hidden with `visibility`, and
+  an element whose handle was dropped is removed from the page. The element sits in the canvas' parent, so a
+  page that scrolls under a fixed canvas is not followed until the next frame.
+- **Web, Composited.** For a video painted in Composited mode the host arms `requestVideoFrameCallback`
+  (`requestAnimationFrame` where it is missing), draws the element into an `OffscreenCanvas` of the frame
+  size (`willReadFrequently`), reads it with `getImageData` and calls `update_image`, then wakes the frame
+  loop. It rearms until a frame paints the video in another mode or not at all, and copies once when it
+  starts, since a paused video presents no new frame. Frames are scaled to the declared size.
+- **Controls.** Forwarded to the element when their revision changes: play (a rejected promise is ignored),
+  pause, seek, muted, volume, loop. Position and duration are read back every frame, and `loadedmetadata`,
+  `durationchange`, `timeupdate`, `play`, `pause`, `ended`, `seeked`, `volumechange` and `error` wake the frame
+  loop, so a player shows the time at about 4 Hz while idle.
+- **Example.** `web/video.html` builds a moving 30 fps source with a canvas and `captureStream`, so no media is
+  committed; a file input or `?src=` replaces it. `web/build.sh video` builds it. Verified with headless
+  Chromium 152 and a screenshot: both modes show the stream, the Overlay is clipped by the rounded stage, the
+  label painted by blit shows over the composited video only.
+- **Measured** (headless Chromium 152 without a GPU, 30 fps source scaled into the frame size, two videos on
+  screen, 10 s per run, two runs each, time taken inside the `requestVideoFrameCallback` callbacks, which
+  hold the draw, `getImageData` and `update_image`):
+
+  | composited frame | per frame | share of one core at 30 fps |
+  | ---------------- | --------- | --------------------------- |
+  | 854 x 480        | 6.3 ms    | 19 %                        |
+  | 1920 x 1080      | 23 ms     | 69 %                        |
+
+  The full blit frame (build, CPU render, upload; about 55 per second) cost about 2 ms each in both runs. At
+  60 fps the copy cost doubles, and 1080p composited is not viable on this software path. With GPU canvases
+  `getImageData` stalls on a readback, so a real device can differ in either direction. The Overlay costs blit
+  nothing per frame.
+
+## Remaining
+
+- Open question unanswered: a transparent second canvas above the video for controls over an Overlay video.
+- wgpu on the web with `importExternalTexture` does not exist yet, and `desktop` has no overlay.
