@@ -4,11 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "desktop backend for blit on linux, macos, and windows"
+description = "native window backend for blit on linux, macos, windows, android, and ios"
 
 [features]
 cpu = ["dep:blit-cpu", "blit-cpu/std", "dep:softbuffer"]
 wgpu = ["dep:blit-wgpu", "dep:pollster", "dep:wgpu"]
+gles = ["wgpu", "wgpu?/gles"]
 nightly = ["blit-executor/nightly"]
 
 [package.metadata.docs.rs]
@@ -41,6 +42,16 @@ winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }
 clipboard-win = "5.5.0"
 softbuffer = { version = "0.4.8", default-features = false, optional = true }
 wgpu = { workspace = true, features = ["std", "dx12"], optional = true }
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+softbuffer = { version = "0.4.8", default-features = false, optional = true }
+wgpu = { workspace = true, features = ["std", "vulkan"], optional = true }
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "android-native-activity"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+softbuffer = { version = "0.4.8", default-features = false, optional = true }
+wgpu = { workspace = true, features = ["std", "metal"], optional = true }
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }
 
 [lints]

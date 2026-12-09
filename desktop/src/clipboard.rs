@@ -113,3 +113,17 @@ impl Clipboard {
         }
     }
 }
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub struct Clipboard;
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+impl Clipboard {
+    pub fn new(_: Arc<Window>) -> Option<Self> {
+        None
+    }
+
+    pub fn copy(&mut self, _: &str) {}
+
+    pub fn request_paste<T: Send + 'static>(&self, _: EventLoopProxy<Event<T>>) {}
+}

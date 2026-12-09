@@ -13,9 +13,11 @@ use winit::{dpi::PhysicalSize, window::Window};
 
 use crate::{GraphicsBackend, GraphicsError};
 
-#[cfg(target_os = "linux")]
+#[cfg(all(any(target_os = "linux", target_os = "android"), not(feature = "gles")))]
 const BACKENDS: wgpu::Backends = wgpu::Backends::VULKAN;
-#[cfg(target_os = "macos")]
+#[cfg(all(any(target_os = "linux", target_os = "android"), feature = "gles"))]
+const BACKENDS: wgpu::Backends = wgpu::Backends::VULKAN.union(wgpu::Backends::GL);
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 const BACKENDS: wgpu::Backends = wgpu::Backends::METAL;
 #[cfg(target_os = "windows")]
 const BACKENDS: wgpu::Backends = wgpu::Backends::DX12;
@@ -28,7 +30,7 @@ pub struct Backend {
     adapter: wgpu::Adapter,
     device: wgpu::Device,
     queue: wgpu::Queue,
-    surface: wgpu::Surface<'static>,
+    surface: Option<wgpu::Surface<'static>>,
     config: SurfaceConfiguration,
     window: Arc<Window>,
     stages: Stages,
@@ -73,7 +75,7 @@ impl Backend {
             adapter,
             device,
             queue,
-            surface,
+            surface: Some(surface),
             config: surface_config,
             window,
             stages: Stages::default(),
@@ -121,7 +123,18 @@ impl GraphicsBackend for Backend {
         }
         self.config.width = size.width;
         self.config.height = size.height;
-        self.surface.configure(&self.device, &self.config);
+        if let Some(surface) = &self.surface {
+            surface.configure(&self.device, &self.config);
+        }
+        Ok(())
+    }
+
+    fn suspend(&mut self) {
+        self.surface = None;
+    }
+
+    fn resume(&mut self) -> Result<(), GraphicsError> {
+        self.surface = Some(self.instance.create_surface(self.window.clone())?);
         Ok(())
     }
 
@@ -150,9 +163,12 @@ impl GraphicsBackend for Backend {
     }
 
     fn render(&mut self, profiler: &mut FrameProfiler, started_at: Instant) -> Result<bool, GraphicsError> {
+        let Some(surface) = &mut self.surface else {
+            return Ok(false);
+        };
         let mut retried = false;
         let (frame, suboptimal) = loop {
-            match self.surface.get_current_texture() {
+            match surface.get_current_texture() {
                 CurrentSurfaceTexture::Success(frame) => break (frame, false),
                 CurrentSurfaceTexture::Suboptimal(frame) => break (frame, true),
                 CurrentSurfaceTexture::Timeout => {
@@ -165,11 +181,11 @@ impl GraphicsBackend for Backend {
                 status @ (CurrentSurfaceTexture::Outdated | CurrentSurfaceTexture::Lost) if !retried => {
                     retried = true;
                     if matches!(status, CurrentSurfaceTexture::Lost) {
-                        let surface = self.instance.create_surface(self.window.clone())?;
-                        let mut config = surface
+                        let fresh = self.instance.create_surface(self.window.clone())?;
+                        let mut config = fresh
                             .get_default_config(&self.adapter, self.config.width, self.config.height)
                             .ok_or_else(|| IoError::other("GPU surface is not supported by the adapter"))?;
-                        if !surface
+                        if !fresh
                             .get_capabilities(&self.adapter)
                             .formats
                             .contains(&self.config.format)
@@ -177,11 +193,11 @@ impl GraphicsBackend for Backend {
                             return Err(IoError::other("GPU surface format changed").into());
                         }
                         config.format = self.config.format;
-                        surface.configure(&self.device, &config);
-                        self.surface = surface;
+                        fresh.configure(&self.device, &config);
+                        *surface = fresh;
                         self.config = config;
                     } else {
-                        self.surface.configure(&self.device, &self.config);
+                        surface.configure(&self.device, &self.config);
                     }
                 }
                 CurrentSurfaceTexture::Outdated | CurrentSurfaceTexture::Lost => {
@@ -200,7 +216,7 @@ impl GraphicsBackend for Backend {
         self.window.pre_present_notify();
         self.queue.present(frame);
         if suboptimal {
-            self.surface.configure(&self.device, &self.config);
+            surface.configure(&self.device, &self.config);
         }
         profiler.mark(self.stages.present, || started_at.elapsed());
         Ok(true)
