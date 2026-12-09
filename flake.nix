@@ -24,19 +24,18 @@
             "x86_64-pc-windows-gnu"
             "x86_64-pc-windows-msvc"
           ];
-          toolchain = fenix.packages.${system}.combine (
-            [
-              (fenix.packages.${system}.complete.withComponents [
-                "cargo"
-                "clippy"
-                "rust-src"
-                "rustc"
-                "rustfmt"
-              ])
-            ] ++ map (target: fenix.packages.${system}.targets.${target}.latest.rust-std) crossTargets
+          hostToolchain = fenix.packages.${system}.complete.withComponents [
+            "cargo"
+            "clippy"
+            "rust-src"
+            "rustc"
+            "rustfmt"
+          ];
+          crossToolchain = fenix.packages.${system}.combine (
+            [ hostToolchain ]
+            ++ map (target: fenix.packages.${system}.targets.${target}.latest.rust-std) crossTargets
           );
-        in {
-          default = pkgs.mkShell ({
+          shell = toolchain: pkgs.mkShell ({
             packages = [
               toolchain
               pkgs.mononoki
@@ -59,6 +58,9 @@
               vulkan-loader
             ]);
           });
+        in {
+          default = shell hostToolchain;
+          cross = shell crossToolchain;
         });
     };
 }

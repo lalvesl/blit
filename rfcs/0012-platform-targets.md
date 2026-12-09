@@ -57,8 +57,9 @@ What landed on `feat/platform-targets`:
 
 - **X11.** `desktop` builds winit and softbuffer with `x11` (and `x11-dlopen`)
   next to Wayland, so one binary runs in either session. The clipboard is still
-  Wayland only (`smithay-clipboard`); on X11 copy/paste are no-ops until an X11
-  clipboard lands.
+  Wayland only (`smithay-clipboard`); on X11 copy/paste are no-ops (documented on `DesktopContext`, and a
+  message is printed once at startup). `x11-clipboard` or `arboard` are the
+  candidates for a follow-up; neither is in the lockfile yet.
 - **GL fallback.** The `gles` feature of `blit-desktop` turns on wgpu's `gles`
   and adds `Backends::GL` next to Vulkan on Linux and Android. Vulkan stays the
   default and the first choice.
@@ -83,8 +84,8 @@ What landed on `feat/platform-targets`:
   Android and iOS. Widgets do not call it yet; text inputs should on focus change.
 - **CI script.** `scripts/check-targets.sh` runs `cargo check` of `blit-desktop`
   for Linux, Android, iOS, macOS and Windows (gnu and msvc). It needs no SDK or
-  NDK because `check` does not link. The flake devshell carries the rust-std of
-  each target through fenix.
+  NDK because `check` does not link. The `cross` devshell (`nix develop .#cross`)
+  carries the rust-std of each target through fenix; `default` stays host-only.
 
 Verification split: all cross targets were type-checked only. X11 was exercised
 by running the CPU demo for a few seconds with `WAYLAND_DISPLAY` unset on this
