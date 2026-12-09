@@ -40,7 +40,7 @@ impl Application for App {
         root.child()
             .insert(Text::new("blit on android").style(TextStyle::new().size(28.0).weight(700).color(Color::WHITE)));
         for color in TILES {
-            let mut tile = root.child().item(flex::item().grow());
+            let tile = root.child().item(flex::item().grow());
             tile.insert(Rectangle::new().background(color).radius(BorderRadius::all(12.0)));
         }
     }
