@@ -115,6 +115,7 @@ pub use self::{
     layout::{Axis, Children, Fit, Layout, LayoutCx, Place, PlaceCx},
     node::NodeId,
     paint::PaintCx,
+    preferences::{ColorScheme, Contrast, Preferences},
     scratch::{Scratch, ScratchBuffer, ScratchStr, StrSource},
     timer::Timer,
     ui::{Child, Container, NodeRef, Ui},
@@ -130,6 +131,7 @@ mod macros;
 mod math;
 mod node;
 mod paint;
+mod preferences;
 mod scratch;
 mod timer;
 mod ui;
@@ -294,6 +296,7 @@ pub struct Tree<C: Context> {
     // frame inputs
     //
     input: Input<C::Scalar>,
+    preferences: Preferences,
     time: Duration,
     screen: Rect<C::Scalar>,
 
@@ -340,6 +343,7 @@ impl<C: Context> Default for Tree<C> {
             scratch: ScratchBuffer::default(),
 
             input: Input::None,
+            preferences: Preferences::default(),
             time: Duration::ZERO,
             screen: Rect::default(),
 
@@ -401,6 +405,9 @@ impl<C: Context> Tree<C> {
             kind.default_item = BumpId::NONE;
         }
         self.paint_order.clear();
+        if let Input::Preferences(preferences) = &input {
+            self.preferences = *preferences;
+        }
         self.input = input;
         self.time = time;
         let size = info.size;
@@ -497,6 +504,11 @@ impl<C: Context> Tree<C> {
         self.scratch = scratch;
         bump.clear();
         self.bump = bump;
+    }
+
+    /// the system preferences in effect for the current build
+    pub fn preferences(&self) -> &Preferences {
+        &self.preferences
     }
 
     pub fn has_pending_redraw(&self) -> bool {

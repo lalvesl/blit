@@ -15,6 +15,8 @@ pub struct Animator<T, const N: usize> {
     // compared against the next request to detect a retarget
     pub restart: bool,
     pub velocity: Option<f32>,
+    /// settles instantly unless the options mark the motion essential
+    pub reduced: bool,
     pub kind: Kind<N>,
 }
 
@@ -26,6 +28,7 @@ impl<T: Scalar, const N: usize> Animator<T, N> {
             active: [false; N],
             restart: false,
             velocity: None,
+            reduced: false,
             kind: Kind::new(animation.into(), [0.0; N], [0.0; N], 0.0),
         }
     }
@@ -93,10 +96,11 @@ impl<T: Scalar, const N: usize> Animator<T, N> {
         }
         let retarget =
             previous_animation != animation || relaunch || (0..N).any(|i| enabled[i] && targets[i] != self.targets[i]);
-        let instant = match animation {
-            Animation::Tween(tween) => tween.duration == 0.0,
-            Animation::Spring(spring) => spring.duration == 0.0,
-        };
+        let instant = (self.reduced && !options.essential)
+            || match animation {
+                Animation::Tween(tween) => tween.duration == 0.0,
+                Animation::Spring(spring) => spring.duration == 0.0,
+            };
         let start = core::array::from_fn(|i| targets[i].delta(self.targets[i]) + displacement[i]);
         let values = core::array::from_fn(|i| {
             if !enabled[i] || instant {

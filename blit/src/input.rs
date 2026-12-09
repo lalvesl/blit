@@ -1,6 +1,6 @@
 use alloc::string::String;
 
-use crate::Point;
+use crate::{Point, Preferences};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Input<T> {
@@ -38,6 +38,8 @@ pub enum Input<T> {
     },
     Text(String),
     Key(KeyInput),
+    /// replaces the system preferences from this frame on
+    Preferences(Preferences),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

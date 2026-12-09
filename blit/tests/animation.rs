@@ -453,6 +453,7 @@ fn explicit_velocity_overrides_carried_velocity() {
                     restart,
                     velocity: Some(velocity),
                     delay: 0.0,
+                    essential: false,
                 };
                 let mut animator = Animator::new([0.0], Animation::default());
                 let mut now = Duration::ZERO;
