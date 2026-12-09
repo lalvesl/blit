@@ -37,9 +37,9 @@ pub mod wgpu;
 
 use std::{error::Error, fmt, time::Instant};
 
-use blit::LogicalRect;
+use blit::{LogicalRect, Rect};
 use blit_gui::{
-    image::{ImageData, ImageHandle},
+    image::{ImageData, ImageError, ImageHandle},
     style::BorderRadius,
 };
 use blit_profile::FrameProfiler;
@@ -52,6 +52,21 @@ pub type GraphicsError = Box<dyn Error>;
 
 pub trait GraphicsBackend: blit_gui::Context + 'static {
     fn create_image(&mut self, data: ImageData) -> ImageHandle;
+
+    /// replaces all pixels of an image, keeping its handle
+    ///
+    /// size, format and texture rectangle must match the original
+    /// static pixels are copied to owned storage by the cpu backend
+    fn update_image(&mut self, image: &ImageHandle, data: ImageData) -> Result<(), ImageError>;
+
+    /// replaces the pixels inside `region`, given in source pixel coordinates
+    fn update_image_region(
+        &mut self,
+        image: &ImageHandle,
+        region: Rect<u32>,
+        pixels: &[u8],
+        stride_bytes: usize,
+    ) -> Result<(), ImageError>;
 
     fn resize(&mut self, size: PhysicalSize<u32>) -> Result<(), GraphicsError>;
 
