@@ -138,3 +138,39 @@ fn essential_layout_motion_still_animates() {
     }
     assert_eq!(context.commands[0], Paint('X', Rect::new(0.0, 1.0, 1.0, 2.0)));
 }
+
+#[test]
+fn enabling_reduced_motion_mid_animation_snaps_to_the_target() {
+    let (mut tree, mut context) = tree(Size::uniform(1.0));
+    let mut step = |millis: u64, target: f32, inputs: Vec<Input<f32>>| {
+        render_inputs(
+            &mut tree,
+            &mut context,
+            Duration::from_millis(millis),
+            inputs,
+            |mut ui: Ui<'_>| ui.animate(target, Tween::new(1.0, Easing::LINEAR), AnimationOptions::new()),
+        )
+    };
+    step(0, 0.0, vec![Input::None]);
+    step(0, 1.0, vec![Input::None]);
+    assert_eq!(step(500, 1.0, vec![Input::None]), 0.5);
+    assert_eq!(step(600, 1.0, vec![reduced(), Input::None]), 1.0);
+    assert_eq!(step(700, 1.0, vec![Input::None, Input::None]), 1.0);
+    assert!(!tree.has_pending_redraw());
+}
+
+#[test]
+fn loops_keep_running_under_reduced_motion() {
+    let (mut tree, mut context) = tree(Size::uniform(1.0));
+    let mut step = |millis: u64, input| {
+        render_inputs(
+            &mut tree,
+            &mut context,
+            Duration::from_millis(millis),
+            [input],
+            |mut ui: Ui<'_>| ui.animate_loop(Tween::new(1.0, Easing::LINEAR)),
+        )
+    };
+    step(0, reduced());
+    assert_eq!(step(500, Input::None), 0.5);
+}
