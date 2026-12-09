@@ -15,10 +15,17 @@
       forAllSystems = nixpkgs.lib.genAttrs systems;
     in {
       devShells = forAllSystems (system:
-        let pkgs = nixpkgs.legacyPackages.${system};
-        in {
-          default = pkgs.mkShell ({
-            packages = [
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          crossTargets = [
+            "aarch64-linux-android"
+            "aarch64-apple-ios"
+            "aarch64-apple-darwin"
+            "x86_64-pc-windows-gnu"
+            "x86_64-pc-windows-msvc"
+          ];
+          toolchain = fenix.packages.${system}.combine (
+            [
               (fenix.packages.${system}.complete.withComponents [
                 "cargo"
                 "clippy"
@@ -26,6 +33,12 @@
                 "rustc"
                 "rustfmt"
               ])
+            ] ++ map (target: fenix.packages.${system}.targets.${target}.latest.rust-std) crossTargets
+          );
+        in {
+          default = pkgs.mkShell ({
+            packages = [
+              toolchain
               pkgs.mononoki
               fenix.packages.${system}.rust-analyzer
             ] ++ pkgs.lib.optionals pkgs.stdenv.isLinux [
