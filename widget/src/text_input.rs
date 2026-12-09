@@ -1,9 +1,9 @@
 use alloc::{collections::VecDeque, string::String, vec::Vec};
-use core::time::Duration;
+use core::{ops::Range, time::Duration};
 
 use blit::{
     Axis, KeyboardEvent, Point, Rect, Scalar, Sides, Ui,
-    input::{Input, Key, MouseButton, TouchPhase},
+    input::{Input, InputMode, Key, MouseButton, TextInputRequest, TouchPhase},
 };
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
@@ -75,6 +75,7 @@ pub struct State<T> {
     pub upstream: bool,
     pub max_undos: usize,
     value: String,
+    preedit: Option<Preedit>,
     undos: VecDeque<Change>,
     redos: Vec<Change>,
     last_edit: Option<LastEdit>,
@@ -96,6 +97,7 @@ impl<T: Scalar> State<T> {
             upstream: false,
             max_undos: DEFAULT_MAX_UNDOS,
             value: String::new(),
+            preedit: None,
             undos: VecDeque::new(),
             redos: Vec::new(),
             last_edit: None,
@@ -120,9 +122,35 @@ impl<T: Scalar> State<T> {
         &self.value[cursor.min(anchor)..cursor.max(anchor)]
     }
 
+    /// the text an input method is composing, drawn at the caret until it commits
+    pub fn preedit(&self) -> Option<&str> {
+        self.preedit.as_ref().map(|preedit| preedit.text.as_str())
+    }
+
+    /// sets the composition at the selection, an empty `text` ends it
+    ///
+    /// `cursor` is the caret or selected byte range within `text`
+    pub fn set_preedit(&mut self, text: &str, cursor: Option<(usize, usize)>) {
+        if text.is_empty() {
+            self.preedit = None;
+            return;
+        }
+        let at = self.preedit.as_ref().map_or_else(
+            || self.value.floor_char_boundary(self.cursor.min(self.anchor)),
+            |preedit| preedit.at,
+        );
+        let cursor = cursor.map(|(start, end)| (text.floor_char_boundary(start), text.floor_char_boundary(end)));
+        self.preedit = Some(Preedit {
+            text: String::from(text),
+            cursor,
+            at,
+        });
+    }
+
     /// replaces the text and clears the undo history it no longer matches
     pub fn set_value(&mut self, value: impl Into<String>) {
         self.value = value.into();
+        self.preedit = None;
         self.clear_history();
     }
 
@@ -131,6 +159,13 @@ impl<T: Scalar> State<T> {
         self.redos.clear();
         self.last_edit = None;
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Preedit {
+    text: String,
+    cursor: Option<(usize, usize)>,
+    at: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -163,18 +198,140 @@ pub struct Response {
     pub focused: bool,
 }
 
+/// the character drawn for each grapheme of a password
+pub const MASK: char = '\u{2022}';
+
+/// how a text input behaves beyond editing
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Config<T> {
+    pub multiline: bool,
+    /// draws a [`MASK`] per grapheme, disables copy and cut, and makes word moves jump to the ends
+    pub password: bool,
+    pub mode: InputMode,
+    pub padding: Sides<T>,
+}
+
+/// maps offsets between the edited value and the text drawn, which masks secrets and splices in a composition
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Map {
+    password: bool,
+    /// where the composition starts in the value
+    at: usize,
+    /// the composition's byte length
+    len: usize,
+    /// the caret's byte offset within the composition
+    caret: usize,
+}
+
+impl Map {
+    pub fn new<T: Scalar>(state: &State<T>, password: bool) -> Self {
+        let (at, len, caret) = state.preedit.as_ref().map_or((state.value.len(), 0, 0), |preedit| {
+            let caret = preedit.cursor.map_or(preedit.text.len(), |(_, end)| end);
+            (state.value.floor_char_boundary(preedit.at), preedit.text.len(), caret)
+        });
+        Self {
+            password,
+            at,
+            len,
+            caret,
+        }
+    }
+
+    /// the text to draw
+    pub fn text<T: Scalar>(&self, state: &State<T>) -> String {
+        let (before, after) = state.value.split_at(self.at);
+        let mut text = String::with_capacity(state.value.len() + self.len);
+        self.push(&mut text, before);
+        text.push_str(state.preedit().unwrap_or_default());
+        self.push(&mut text, after);
+        text
+    }
+
+    /// the drawn offset of a value offset
+    pub fn to_display<T: Scalar>(&self, state: &State<T>, offset: usize) -> usize {
+        let masked = self.masked(state, offset);
+        if offset > self.at { masked + self.len } else { masked }
+    }
+
+    /// the value offset of a drawn offset, snapping a composition to where it starts
+    pub fn from_display<T: Scalar>(&self, state: &State<T>, offset: usize) -> usize {
+        let start = self.masked(state, self.at);
+        let offset = if offset >= start + self.len {
+            offset - self.len
+        } else {
+            offset.min(start)
+        };
+        if !self.password {
+            return state.value.floor_char_boundary(offset);
+        }
+        state
+            .value
+            .grapheme_indices(true)
+            .nth(offset / MASK.len_utf8())
+            .map_or(state.value.len(), |(index, _)| index)
+    }
+
+    /// the drawn offset of the caret
+    pub fn caret<T: Scalar>(&self, state: &State<T>) -> usize {
+        if self.len == 0 {
+            self.to_display(state, state.cursor)
+        } else {
+            self.masked(state, self.at) + self.caret
+        }
+    }
+
+    /// the drawn range of the composition
+    pub fn preedit_range<T: Scalar>(&self, state: &State<T>) -> Option<Range<usize>> {
+        let start = self.masked(state, self.at);
+        (self.len > 0).then_some(start..start + self.len)
+    }
+
+    /// the drawn selection, empty while composing
+    pub fn selection<T: Scalar>(&self, state: &State<T>) -> (usize, usize) {
+        if self.len > 0 {
+            let caret = self.caret(state);
+            return (caret, caret);
+        }
+        let (start, end) = state.selection();
+        (self.to_display(state, start), self.to_display(state, end))
+    }
+
+    fn masked<T: Scalar>(&self, state: &State<T>, offset: usize) -> usize {
+        let offset = state.value.floor_char_boundary(offset);
+        if self.password {
+            state.value[..offset].graphemes(true).count() * MASK.len_utf8()
+        } else {
+            offset
+        }
+    }
+
+    fn push(&self, text: &mut String, part: &str) {
+        if self.password {
+            text.extend(part.graphemes(true).map(|_| MASK));
+        } else {
+            text.push_str(part);
+        }
+    }
+}
+
 /// drives text input interactions, scrolling, and line navigation against backend text queries
 /// the queries reuse the run `text_run` registers, which is returned for painting
+/// offsets in the queries are of the text drawn, see [`Map`]
 pub fn drive<C: Context + Clipboard, R: Copy>(
     ui: &mut Ui<'_, C>,
     state: &mut State<C::Scalar>,
-    multiline: bool,
+    config: Config<C::Scalar>,
     keymap: fn(KeyboardEvent<'_>, bool) -> Option<Edit>,
-    padding: Sides<C::Scalar>,
     text_run: impl FnOnce(&mut C, &str) -> R,
     mut offset_at: impl FnMut(&mut C, R, Rect<C::Scalar>, Point<C::Scalar>, Point<C::Scalar>) -> usize,
     mut caret_rect: impl FnMut(&mut C, R, Rect<C::Scalar>, Point<C::Scalar>, usize, bool) -> Rect<C::Scalar>,
 ) -> (Response, R) {
+    let Config {
+        multiline,
+        password,
+        mode,
+        padding,
+    } = config;
     let press = ui.interact(interact::press());
     let focus = ui.interact(interact::focus());
     let drag = ui.interact(if multiline {
@@ -182,7 +339,18 @@ pub fn drive<C: Context + Clipboard, R: Copy>(
     } else {
         interact::drag().axis(Axis::Horizontal)
     });
-    let editing = ui.interact(interact::keyboard(move |event| keymap(event, multiline)).require_focus(true));
+    let mut editing = ui.interact(interact::keyboard(move |event| keymap(event, multiline)).require_focus(true));
+    if password {
+        // a secret leaves no clipboard copy and no word boundaries
+        editing = editing.map(|edit| match edit {
+            Edit::Copy | Edit::Cut => Edit::Ignore,
+            Edit::MoveWordLeft { extend } => Edit::MoveToStart { extend },
+            Edit::MoveWordRight { extend } => Edit::MoveToEnd { extend },
+            Edit::DeleteWordBackward => Edit::DeleteBackward,
+            Edit::DeleteWordForward => Edit::DeleteForward,
+            edit => edit,
+        });
+    }
     let mut focused = focus;
     if focused && editing == Some(Edit::Blur) {
         ui.clear_focus();
@@ -210,8 +378,15 @@ pub fn drive<C: Context + Clipboard, R: Copy>(
     if focused && let Some(text) = ui.context().paste() {
         response.changed |= state.paste(text, multiline, ui.time());
     }
+    match ui.input() {
+        Input::Composition { text, cursor } if focused => state.set_preedit(text, *cursor),
+        _ if !focused => state.set_preedit("", None),
+        _ => {}
+    }
     response.focused = focused;
-    let run = text_run(ui.context_mut(), &state.value);
+    let map = Map::new(state, password);
+    let display = map.text(state);
+    let run = text_run(ui.context_mut(), &display);
     if let Some(area) = ui.area().map(|area| area.inset(padding)) {
         let one = C::Scalar::from_f32(1.0);
         // visual lines only exist in the layout so these moves query it instead of scanning the text
@@ -223,12 +398,14 @@ pub fn drive<C: Context + Clipboard, R: Copy>(
                 | Edit::MoveToLineEnd { extend }),
             ) = editing
         {
-            let caret = caret_rect(ui.context_mut(), run, area, state.offset, state.cursor, upstream);
+            let cursor = map.to_display(state, state.cursor);
+            let caret = caret_rect(ui.context_mut(), run, area, state.offset, cursor, upstream);
             let left = area.x - state.offset.x - one;
             let below = caret.y + caret.height.max(one);
             let offset = match edit {
                 Edit::MoveToLineStart { .. } => {
-                    offset_at(ui.context_mut(), run, area, state.offset, Point::new(left, caret.y))
+                    let offset = offset_at(ui.context_mut(), run, area, state.offset, Point::new(left, caret.y));
+                    map.from_display(state, offset)
                 }
                 // a soft wrap ends a line at the next line's start, a hard break or trimmed space a grapheme before it
                 Edit::MoveToLineEnd { .. } => {
@@ -237,9 +414,9 @@ pub fn drive<C: Context + Clipboard, R: Copy>(
                         state.value.len()
                     } else if caret_rect(ui.context_mut(), run, area, state.offset, next, true).y == caret.y {
                         state.upstream = true;
-                        next
+                        map.from_display(state, next)
                     } else {
-                        previous_boundary(&state.value, next)
+                        previous_boundary(&state.value, map.from_display(state, next))
                     }
                 }
                 _ => {
@@ -256,7 +433,7 @@ pub fn drive<C: Context + Clipboard, R: Copy>(
                     if caret_rect(ui.context_mut(), run, area, state.offset, offset, false).y == caret.y {
                         if up { 0 } else { state.value.len() }
                     } else {
-                        offset
+                        map.from_display(state, offset)
                     }
                 }
             };
@@ -283,13 +460,16 @@ pub fn drive<C: Context + Clipboard, R: Copy>(
         };
         if let Some((position, extend)) = pointer {
             let offset = offset_at(ui.context_mut(), run, area, state.offset, position);
+            let offset = map.from_display(state, offset);
             state.move_to(offset, extend);
             state.preferred_x = None;
             state.upstream = false;
         }
         let moved = (state.cursor, state.anchor) != before;
-        if focused && (response.changed || moved) {
-            let caret = caret_rect(ui.context_mut(), run, area, state.offset, state.cursor, state.upstream);
+        let composing = map.preedit_range(state).is_some();
+        if focused && (response.changed || moved || composing) {
+            let cursor = map.caret(state);
+            let caret = caret_rect(ui.context_mut(), run, area, state.offset, cursor, state.upstream);
             if multiline {
                 if caret.y < area.y {
                     state.offset.y = (state.offset.y - area.y + caret.y).max(C::Scalar::ZERO);
@@ -306,7 +486,7 @@ pub fn drive<C: Context + Clipboard, R: Copy>(
             }
         }
         // the end caret bounds scrolling so shrinking text or a growing area never leaves empty space
-        let end = caret_rect(ui.context_mut(), run, area, state.offset, state.value.len(), false);
+        let end = caret_rect(ui.context_mut(), run, area, state.offset, display.len(), false);
         if multiline {
             let max_offset_y = (end.y + end.height + state.offset.y - area.y - area.height).max(C::Scalar::ZERO);
             if max_offset_y > C::Scalar::ZERO {
@@ -319,6 +499,11 @@ pub fn drive<C: Context + Clipboard, R: Copy>(
         } else {
             let max_offset_x = (end.x + end.width.max(one) + state.offset.x - area.x - area.width).max(C::Scalar::ZERO);
             state.offset.x = state.offset.x.clamp(C::Scalar::ZERO, max_offset_x);
+        }
+        if focused {
+            let cursor = map.caret(state);
+            let caret = caret_rect(ui.context_mut(), run, area, state.offset, cursor, state.upstream);
+            ui.request_text_input(TextInputRequest { caret, mode, password });
         }
     } else if focused && (response.changed || (state.cursor, state.anchor) != before) {
         ui.request_frame();
@@ -337,6 +522,9 @@ impl<T: Scalar> State<T> {
             self.preferred_x = None;
         }
         self.upstream &= edit.is_none();
+        if edit == Some(Edit::Insert) {
+            self.preedit = None;
+        }
         let mut response = Response::default();
         match edit {
             Some(Edit::Insert) => response.changed = self.insert_text(text, multiline, true, now),
@@ -438,7 +626,7 @@ pub fn default_keymap(event: KeyboardEvent<'_>, multiline: bool) -> Option<Edit>
             let word = if macos {
                 key.modifiers.alt()
             } else {
-                key.modifiers.control()
+                key.modifiers.control() || key.modifiers.alt()
             };
             Some(match key.key {
                 Key::Character('a' | 'A') if shortcut => Edit::SelectAll,

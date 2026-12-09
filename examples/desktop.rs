@@ -121,9 +121,7 @@ impl Application for App {
     fn input(&mut self, _: Self::Input) {}
 
     fn build(&mut self, ui: Ui<'_>) {
-        let mut root = ui
-            .layout(flex::column().gap(sz::SM).align(Align::Stretch))
-            .pad(sz::XL);
+        let mut root = ui.layout(flex::column().gap(sz::SM).align(Align::Stretch)).pad(sz::XL);
         root.insert(Rectangle::new().background(colors::BACKGROUND));
         {
             let mut masthead = root.child().layout(flex::row().gap(3.0).align(Align::Start));
@@ -522,9 +520,7 @@ impl TextPage {
                     vertical_align: *vertical,
                     max_lines: *max_lines,
                 };
-                let mut preview = ui
-                    .layout(flex::column().gap(sz::SM).align(Align::Stretch))
-                    .pad(sz::LG);
+                let mut preview = ui.layout(flex::column().gap(sz::SM).align(Align::Stretch)).pad(sz::LG);
                 preview.insert(panel(colors::SURFACE));
                 preview
                     .child()
@@ -566,7 +562,11 @@ impl TextPage {
                         .cursor_background(colors::ACCENT)
                         .build(field);
                 }
-                let mut viewport = preview.child().item(flex::item().grow()).layout(flex::column()).pad(sz::SM);
+                let mut viewport = preview
+                    .child()
+                    .item(flex::item().grow())
+                    .layout(flex::column())
+                    .pad(sz::SM);
                 viewport.clip();
                 viewport.insert(
                     Rectangle::new()
@@ -729,7 +729,11 @@ impl LayoutPage {
                 preview
                     .child()
                     .insert(Text::new("LIVE VIEW").style(TextStyle::new().size(sz::MD).color(colors::ACCENT)));
-                let mut viewport = preview.child().item(flex::item().grow()).layout(flex::column()).pad(sz::SM);
+                let mut viewport = preview
+                    .child()
+                    .item(flex::item().grow())
+                    .layout(flex::column())
+                    .pad(sz::SM);
                 viewport.clip();
                 viewport.insert(
                     Rectangle::new()
@@ -1011,13 +1015,14 @@ fn canvas_view(mut ui: Ui<'_>, config: CanvasConfig, unit: Size<f32>) {
     ui.insert(background);
     match config.layout {
         CanvasLayout::Flex => {
-            let mut canvas = ui.layout(
-                flex::layout(config.axis)
-                    .gap(config.gap(config.axis, unit))
-                    .align(config.align)
-                    .justify(config.justify),
-            )
-            .pad(padding);
+            let mut canvas = ui
+                .layout(
+                    flex::layout(config.axis)
+                        .gap(config.gap(config.axis, unit))
+                        .align(config.align)
+                        .justify(config.justify),
+                )
+                .pad(padding);
             for (index, spec) in ITEMS.into_iter().enumerate() {
                 let (width, height) = config.item_sizing(index, unit);
                 canvas_item(
@@ -1037,14 +1042,15 @@ fn canvas_view(mut ui: Ui<'_>, config: CanvasConfig, unit: Size<f32>) {
                 Axis::Horizontal => Axis::Vertical,
                 Axis::Vertical => Axis::Horizontal,
             };
-            let mut canvas = ui.layout(
-                wrap::new(config.axis)
-                    .item_gap(config.gap(config.axis, unit))
-                    .run_gap(config.gap(cross, unit))
-                    .align(config.align)
-                    .justify(config.justify),
-            )
-            .pad(padding);
+            let mut canvas = ui
+                .layout(
+                    wrap::new(config.axis)
+                        .item_gap(config.gap(config.axis, unit))
+                        .run_gap(config.gap(cross, unit))
+                        .align(config.align)
+                        .justify(config.justify),
+                )
+                .pad(padding);
             for (index, spec) in ITEMS.into_iter().enumerate() {
                 let (width, height) = config.item_sizing(index, unit);
                 canvas_item(

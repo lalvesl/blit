@@ -1,4 +1,5 @@
-use blit::{KeyboardEvent, Paint, Sides, StrSource, Ui};
+use blit::{KeyboardEvent, Paint, Sides, StrSource, Ui, input::InputMode};
+use blit_widget::text_input::{Config, Map};
 pub use blit_widget::text_input::{Edit, Response as TextInputResponse, default_keymap};
 pub type TextInputState = blit_widget::text_input::State<i32>;
 
@@ -19,6 +20,9 @@ blit::builder! {
     pub struct TextInput<'a> {
         new(state: &'a mut TextInputState),
         multiline: bool = false,
+        /// masks the text and disables copy and cut
+        password: bool = false,
+        input_mode: InputMode = InputMode::Text,
         keymap: fn(KeyboardEvent<'_>, bool) -> Option<Edit> = default_keymap,
         #[into]
         placeholder: StrSource<'a> = StrSource::default(),
@@ -43,6 +47,8 @@ impl TextInput<'_> {
         let Self {
             state,
             multiline,
+            password,
+            input_mode,
             keymap,
             placeholder,
             padding,
@@ -60,9 +66,13 @@ impl TextInput<'_> {
         let (response, text) = blit_widget::text_input::drive(
             &mut ui,
             state,
-            multiline,
+            Config {
+                multiline,
+                password,
+                mode: input_mode,
+                padding,
+            },
             keymap,
-            padding,
             |cx, text| cx.as_mut().renderer.text_run(text),
             |cx, run, area, offset, position| {
                 let request = TextRequest::new(run).offset(offset).options(options);
@@ -73,7 +83,7 @@ impl TextInput<'_> {
                 cx.as_mut().renderer.caret_rect(area, &request, cursor, upstream)
             },
         );
-        let display = if state.value().is_empty() {
+        let display = if state.value().is_empty() && state.preedit().is_none() {
             let placeholder = ui.scratch().str(placeholder);
             if placeholder.is_empty() {
                 text
@@ -83,7 +93,9 @@ impl TextInput<'_> {
         } else {
             text
         };
-        let (cursor, anchor, upstream, offset) = (state.cursor, state.anchor, state.upstream, state.offset);
+        let map = Map::new(state, password);
+        let ((start, end), cursor, preedit) = (map.selection(state), map.caret(state), map.preedit_range(state));
+        let (upstream, offset) = (state.upstream, state.offset);
         let pad = padding.size();
         ui.measure(move |cx, constraints| {
             let max_width =
@@ -100,9 +112,13 @@ impl TextInput<'_> {
             let renderer = &mut cx.context_mut().as_mut().renderer;
             let area = area.inset(padding);
             let request = TextRequest::new(text).offset(offset).options(options);
-            let (start, end) = (cursor.min(anchor), cursor.max(anchor));
-            if start != end {
-                let rects = renderer.range_rects(area, &request, start..end, scratch);
+            let selected = if start != end {
+                Some(start..end)
+            } else {
+                preedit.clone()
+            };
+            if let Some(selected) = selected {
+                let rects = renderer.range_rects(area, &request, selected, scratch);
                 for rect in &*rects {
                     if let Some(selection) = rect.intersection(area) {
                         renderer
@@ -127,5 +143,49 @@ impl TextInput<'_> {
             cx.context_mut().paint(area, &text);
         });
         response
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::time::Duration;
+
+    use blit::{
+        FrameInfo, Size, Tree,
+        input::{Input, Key, KeyInput, Modifiers},
+    };
+
+    use super::*;
+    use crate::{RendererConfig, TuiRenderer};
+
+    fn copied(password: bool) -> Option<String> {
+        let mut context = TuiContext::new(TuiRenderer::new(RendererConfig::new().columns(8).rows(1)));
+        let mut tree = Tree::default();
+        let mut state = TextInputState::default();
+        state.set_value("secret");
+        let mut copy = KeyInput::new(Key::Character('c'));
+        copy.modifiers = Modifiers::CONTROL;
+        let mut select_all = KeyInput::new(Key::Character('a'));
+        select_all.modifiers = Modifiers::CONTROL;
+        for input in [Input::None, Input::None, Input::Key(select_all), Input::Key(copy)] {
+            tree.build(
+                &mut context,
+                FrameInfo::new(Size::new(8, 1)),
+                Duration::ZERO,
+                input,
+                |mut ui: blit::Ui<'_, TuiContext>| {
+                    ui.focus();
+                    TextInput::new(&mut state).password(password).build(ui);
+                },
+            );
+            tree.layout(&mut context);
+        }
+        context.pending_copy.take()
+    }
+
+    #[test]
+    fn password_disables_copy() {
+        assert_eq!(copied(false).as_deref(), Some("secret"));
+        assert_eq!(copied(true), None);
     }
 }

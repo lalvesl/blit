@@ -3,7 +3,7 @@ use std::time::Duration;
 use blit::{
     FrameInfo, Point, Size, Tree,
     input::{
-        Input,
+        Input, InputMode,
         TouchPhase::{Down, Move, Up},
     },
 };
@@ -121,4 +121,131 @@ fn single_line_scroll_clamps_to_text() {
     assert_eq!(next(&mut state, Input::Key(KeyInput::new(Key::End))), 6);
     state.set_value("ab");
     assert_eq!(next(&mut state, Input::None), 0);
+}
+
+struct Harness {
+    context: TuiContext,
+    tree: Tree<TuiContext>,
+    state: TextInputState,
+    password: bool,
+    mode: InputMode,
+}
+
+impl Harness {
+    fn new(value: &str) -> Self {
+        let mut state = TextInputState::default();
+        state.set_value(value);
+        let mut harness = Self {
+            context: TuiContext::new(TuiRenderer::new(RendererConfig::new().columns(12).rows(1))),
+            tree: Tree::default(),
+            state,
+            password: false,
+            mode: InputMode::Text,
+        };
+        harness.next(Input::None);
+        harness.next(Input::None);
+        harness
+    }
+
+    fn next(&mut self, input: Input<i32>) -> String {
+        let (state, password, mode) = (&mut self.state, self.password, self.mode);
+        self.tree.build(
+            &mut self.context,
+            FrameInfo::new(Size::new(12, 1)),
+            Duration::ZERO,
+            input,
+            |mut ui: Ui<'_>| {
+                ui.focus();
+                TextInput::new(state).password(password).input_mode(mode).build(ui);
+            },
+        );
+        self.tree.layout(&mut self.context);
+        self.context.renderer.begin_frame();
+        self.tree.paint(
+            &mut self.context,
+            |cx, area, _| cx.renderer.push_clip(area),
+            |cx| cx.renderer.pop_clip(),
+        );
+        self.context.renderer.end_frame();
+        self.context.renderer.plain_text().trim_end().into()
+    }
+}
+
+#[test]
+fn password_masks_the_drawn_text() {
+    let mut harness = Harness::new("");
+    harness.password = true;
+    harness.next(Input::Text("a\u{e9}".into()));
+    assert_eq!(harness.next(Input::Text("z".into())), "\u{2022}\u{2022}\u{2022}");
+    assert_eq!(harness.state.value(), "a\u{e9}z");
+    assert_eq!(harness.tree.text_input().unwrap().caret.x, 3);
+    assert!(harness.tree.text_input().unwrap().password);
+}
+
+#[test]
+fn password_cut_and_word_moves_keep_the_secret() {
+    use blit::input::{Key, KeyInput, Modifiers};
+
+    let mut harness = Harness::new("one two");
+    harness.password = true;
+    let key = |key, modifiers| {
+        let mut input = KeyInput::new(key);
+        input.modifiers = modifiers;
+        Input::Key(input)
+    };
+    harness.next(key(Key::Character('a'), Modifiers::CONTROL));
+    harness.next(key(Key::Character('x'), Modifiers::CONTROL));
+    assert_eq!(harness.state.value(), "one two");
+    harness.next(key(Key::ArrowLeft, Modifiers::CONTROL));
+    assert_eq!(harness.state.cursor, 0);
+    harness.next(key(Key::ArrowRight, Modifiers::CONTROL));
+    assert_eq!(harness.state.cursor, 7);
+    harness.state.cursor = 0;
+    harness.state.anchor = 0;
+    harness.password = false;
+    harness.next(key(Key::ArrowRight, Modifiers::CONTROL));
+    assert_eq!(harness.state.cursor, 3);
+}
+
+#[test]
+fn composition_draws_at_the_caret_until_committed() {
+    let mut harness = Harness::new("ab");
+    harness.state.cursor = 1;
+    harness.state.anchor = 1;
+    harness.mode = InputMode::Email;
+    let drawn = harness.next(Input::Composition {
+        text: "xyz".into(),
+        cursor: Some((2, 2)),
+    });
+    assert_eq!(drawn, "axyzb");
+    assert_eq!(harness.state.value(), "ab");
+    let request = harness.tree.text_input().unwrap();
+    assert_eq!((request.caret.x, request.mode), (3, InputMode::Email));
+    let drawn = harness.next(Input::Text("Q".into()));
+    assert_eq!(drawn, "aQb");
+    assert_eq!(harness.state.preedit(), None);
+    assert_eq!(harness.state.cursor, 2);
+}
+
+#[test]
+fn text_input_is_requested_only_while_focused() {
+    let mut harness = Harness::new("ab");
+    assert!(harness.tree.text_input().is_some());
+    let state = &mut harness.state;
+    for clear in [true, false] {
+        harness.tree.build(
+            &mut harness.context,
+            FrameInfo::new(Size::new(12, 1)),
+            Duration::ZERO,
+            Input::None,
+            |mut ui: Ui<'_>| {
+                if clear {
+                    ui.clear_focus();
+                }
+                TextInput::new(state).build(ui);
+            },
+        );
+        harness.tree.layout(&mut harness.context);
+    }
+    assert_eq!(harness.tree.text_input(), None);
 }

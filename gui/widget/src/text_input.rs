@@ -1,10 +1,11 @@
-use blit::{KeyboardEvent, LogicalRect, Paint, Sides, StrSource};
+use blit::{KeyboardEvent, LogicalRect, Paint, Sides, StrSource, input::InputMode};
 use blit_gui::{
     Context,
     color::Color,
     rectangle::{self, Rectangle},
     text::{self, FrameText, TextOptions, TextRequest, TextStyle, TextWrap, VerticalAlign},
 };
+use blit_widget::text_input::{Config, Map};
 pub use blit_widget::text_input::{Edit, Response as TextInputResponse, default_keymap};
 pub type TextInputState = blit_widget::text_input::State<f32>;
 
@@ -18,6 +19,10 @@ blit::builder! {
     pub struct TextInput<'a> {
         new(state: &'a mut TextInputState),
         multiline: bool = false,
+        /// masks the text, disables copy and cut, and hides it from input methods
+        password: bool = false,
+        /// the keyboard a touch host shows
+        input_mode: InputMode = InputMode::Text,
         keymap: fn(KeyboardEvent<'_>, bool) -> Option<Edit> = default_keymap,
         style: TextStyle<'a> = TextStyle::new(),
         padding: Sides<f32> = Sides::all(0.0),
@@ -38,6 +43,8 @@ impl TextInput<'_> {
         let Self {
             state,
             multiline,
+            password,
+            input_mode,
             keymap,
             style,
             padding,
@@ -54,9 +61,13 @@ impl TextInput<'_> {
         let (response, text) = blit_widget::text_input::drive(
             &mut ui,
             state,
-            multiline,
+            Config {
+                multiline,
+                password,
+                mode: input_mode,
+                padding,
+            },
             keymap,
-            padding,
             |cx, text| cx.text().text_run(text, style),
             |cx, run, area, offset, position| {
                 let request = TextRequest::new(run).offset(offset).options(options);
@@ -67,7 +78,7 @@ impl TextInput<'_> {
                 cx.text().caret_rect(area, &request, cursor, upstream)
             },
         );
-        let (display, color) = if state.value().is_empty() {
+        let (display, color) = if state.value().is_empty() && state.preedit().is_none() {
             let placeholder = ui.scratch().str(placeholder);
             if placeholder.is_empty() {
                 (text, style.color)
@@ -77,7 +88,9 @@ impl TextInput<'_> {
         } else {
             (text, style.color)
         };
-        let (cursor, anchor, upstream, offset) = (state.cursor, state.anchor, state.upstream, state.offset);
+        let map = Map::new(state, password);
+        let ((start, end), cursor, preedit) = (map.selection(state), map.caret(state), map.preedit_range(state));
+        let (upstream, offset) = (state.upstream, state.offset);
         let pad = padding.size();
         ui.measure(move |cx, constraints| {
             let max_width = (multiline && constraints.max.width.is_finite())
@@ -94,7 +107,6 @@ impl TextInput<'_> {
             let context = cx.context_mut();
             let area = area.inset(padding);
             let request = TextRequest::new(text).offset(offset).options(options);
-            let (start, end) = (cursor.min(anchor), cursor.max(anchor));
             if start != end {
                 let rects = context.text().range_rects(area, &request, start..end, scratch);
                 for rect in &*rects {
@@ -102,6 +114,15 @@ impl TextInput<'_> {
                         Rectangle::new()
                             .background(selection_background)
                             .paint(selection, context);
+                    }
+                }
+            }
+            if let Some(preedit) = preedit.clone() {
+                for rect in &*context.text().range_rects(area, &request, preedit, scratch) {
+                    if let Some(underline) =
+                        LogicalRect::new(rect.x, rect.y + rect.height - 1.0, rect.width, 1.0).intersection(area)
+                    {
+                        Rectangle::new().background(color).paint(underline, context);
                     }
                 }
             }

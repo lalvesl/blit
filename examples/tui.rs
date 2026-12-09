@@ -1051,13 +1051,14 @@ fn canvas_view(mut ui: Ui<'_>, config: CanvasConfig) {
     ui.insert(background);
     match config.layout {
         CanvasLayout::Flex => {
-            let mut canvas = ui.layout(
-                flex::layout(config.axis)
-                    .gap(gap(config.axis))
-                    .align(config.align)
-                    .justify(config.justify),
-            )
-            .pad(padding);
+            let mut canvas = ui
+                .layout(
+                    flex::layout(config.axis)
+                        .gap(gap(config.axis))
+                        .align(config.align)
+                        .justify(config.justify),
+                )
+                .pad(padding);
             for (index, spec) in ITEMS.into_iter().enumerate() {
                 let (width, height) = item_sizing(index);
                 canvas_item(
@@ -1078,14 +1079,15 @@ fn canvas_view(mut ui: Ui<'_>, config: CanvasConfig) {
                 Axis::Horizontal => Axis::Vertical,
                 Axis::Vertical => Axis::Horizontal,
             };
-            let mut canvas = ui.layout(
-                wrap::new(config.axis)
-                    .item_gap(gap(config.axis))
-                    .run_gap(gap(cross))
-                    .align(config.align)
-                    .justify(config.justify),
-            )
-            .pad(padding);
+            let mut canvas = ui
+                .layout(
+                    wrap::new(config.axis)
+                        .item_gap(gap(config.axis))
+                        .run_gap(gap(cross))
+                        .align(config.align)
+                        .justify(config.justify),
+                )
+                .pad(padding);
             for (index, spec) in ITEMS.into_iter().enumerate() {
                 let (width, height) = item_sizing(index);
                 canvas_item(
