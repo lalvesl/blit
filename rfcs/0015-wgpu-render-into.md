@@ -2,7 +2,7 @@
 
 |                |                                          |
 | -------------- | ---------------------------------------- |
-| **Status**     | PLANNED                                  |
+| **Status**     | IMPLEMENTED                              |
 | **Area**       | `gui/gpu` (`blit-wgpu`) |
 | **Branch**     | `feat/wgpu-render-into` (base `rfc/roadmap`) |
 | **Depends on** | 0001 |
@@ -47,6 +47,29 @@ impl Renderer {
 
 ## Done when
 
-- [ ] `render_into` with a test rendering through a caller encoder.
-- [ ] An example drawing blit into a texture then compositing it in a
+- [x] `render_into` with a test rendering through a caller encoder.
+- [x] An example drawing blit into a texture then compositing it in a
       plain-wgpu scene.
+
+## Implementation notes
+
+- `render_into(encoder, view, size)` records every pass (output pass, effect
+  snapshot copies, present pass) into the caller's encoder. Only a view is
+  needed: effect copies read renderer-owned textures, never the target.
+  `view.texture().format()` is asserted equal to the renderer format.
+- `render` and `render_profiled` share a private wrapper that creates the
+  encoder, calls the same recording path, resolves timestamps and submits.
+- Timestamps: `render_into` does not record GPU pass timestamps. Resolving
+  them needs the caller's submit to be observed, which the renderer cannot
+  see, so profiling stays on `render_profiled`.
+- Uploads stay on `queue.write_*`; wgpu applies them before the next submit,
+  so the caller's submit sees them. The encoder must be submitted before the
+  next `render_into` (frame buffers are rewritten).
+- Compositing: the format must be linear. The example
+  (`examples/wgpu_embed.rs`, feature `wgpu`) renders into an `Rgba8Unorm`
+  texture and composites it with a premultiplied-alpha pass onto an sRGB
+  surface through a linear view (`view_formats`), so pixels are copied
+  without a second gamma encode.
+- Tested by `render_into_matches_render` in `gui/gpu/tests/native.rs`
+  (pixel-identical readback against `render`, run on a real Vulkan adapter).
+  The example is compile-checked only, not run (no window).

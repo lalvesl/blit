@@ -26,6 +26,6 @@ the stacked-branch workflow.
 | 0012 | [Platform targets](0012-platform-targets.md) | `feat/platform-targets` | PLANNED |
 | 0013 | [System preferences](0013-system-preferences.md) | `feat/system-preferences` | PLANNED |
 | 0014 | [Font fallback](0014-font-fallback.md)  | `feat/font-fallback`      | PLANNED |
-| 0015 | [wgpu `render_into`](0015-wgpu-render-into.md) | `feat/wgpu-render-into` | PLANNED |
+| 0015 | [wgpu `render_into`](0015-wgpu-render-into.md) | `feat/wgpu-render-into` | IMPLEMENTED |
 
 Links to 0002–0015 resolve once each branch is merged.
