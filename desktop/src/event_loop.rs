@@ -59,6 +59,8 @@ pub fn run<A: Application>(
     let input = EventLoopProxy {
         inner: event_loop.create_proxy(),
     };
+    // bootstrap is the whole handler here, so every `ApplicationHandler` method `Runner` implements must be
+    // forwarded by it too, or ios silently drops those events
     let mut bootstrap = Bootstrap {
         pending: Some((window, input, init)),
         runner: None,
@@ -438,7 +440,10 @@ impl<A: Application> ApplicationHandler<Event<A::Input>> for Runner<A> {
             return;
         }
         self.suspended = false;
-        let result = self.context.as_mut().graphics.resume();
+        let scale = self.scale();
+        let graphics = &mut self.context.as_mut().graphics;
+        graphics.set_scale(scale);
+        let result = graphics.resume();
         match result
             .map_err(RunError::from)
             .and_then(|()| self.resize(self.window.inner_size()))

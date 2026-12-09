@@ -83,6 +83,32 @@ impl Backend {
     }
 }
 
+impl Backend {
+    /// creates and configures a surface for the window, keeping the current format
+    fn new_surface(
+        instance: &wgpu::Instance,
+        window: &Arc<Window>,
+        adapter: &wgpu::Adapter,
+        device: &wgpu::Device,
+        current: &SurfaceConfiguration,
+    ) -> Result<(wgpu::Surface<'static>, SurfaceConfiguration), GraphicsError> {
+        let surface = instance.create_surface(window.clone())?;
+        let mut config = surface
+            .get_default_config(adapter, current.width, current.height)
+            .ok_or_else(|| IoError::other("GPU surface is not supported by the adapter"))?;
+        if !surface
+            .get_capabilities(adapter)
+            .formats
+            .contains(&current.format)
+        {
+            return Err(IoError::other("GPU surface format changed").into());
+        }
+        config.format = current.format;
+        surface.configure(device, &config);
+        Ok((surface, config))
+    }
+}
+
 impl blit::Context for Backend {
     type Scalar = f32;
 }
@@ -134,7 +160,9 @@ impl GraphicsBackend for Backend {
     }
 
     fn resume(&mut self) -> Result<(), GraphicsError> {
-        self.surface = Some(self.instance.create_surface(self.window.clone())?);
+        let (surface, config) = Self::new_surface(&self.instance, &self.window, &self.adapter, &self.device, &self.config)?;
+        self.surface = Some(surface);
+        self.config = config;
         Ok(())
     }
 
@@ -181,19 +209,7 @@ impl GraphicsBackend for Backend {
                 status @ (CurrentSurfaceTexture::Outdated | CurrentSurfaceTexture::Lost) if !retried => {
                     retried = true;
                     if matches!(status, CurrentSurfaceTexture::Lost) {
-                        let fresh = self.instance.create_surface(self.window.clone())?;
-                        let mut config = fresh
-                            .get_default_config(&self.adapter, self.config.width, self.config.height)
-                            .ok_or_else(|| IoError::other("GPU surface is not supported by the adapter"))?;
-                        if !fresh
-                            .get_capabilities(&self.adapter)
-                            .formats
-                            .contains(&self.config.format)
-                        {
-                            return Err(IoError::other("GPU surface format changed").into());
-                        }
-                        config.format = self.config.format;
-                        fresh.configure(&self.device, &config);
+                        let (fresh, config) = Self::new_surface(&self.instance, &self.window, &self.adapter, &self.device, &self.config)?;
                         *surface = fresh;
                         self.config = config;
                     } else {
