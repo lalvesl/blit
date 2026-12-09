@@ -1,4 +1,7 @@
-use blit::{Container, Id, InteractCx, Scalar, Scope, Sides, Ui, input::Input};
+use blit::{
+    Actions, Container, Id, InteractCx, Role, Scalar, Scope, SemanticState, Semantics, Sides, StrSource, Ui,
+    input::Input,
+};
 
 use crate::{
     Context, interact,
@@ -18,7 +21,7 @@ pub enum PopoverClose {
 }
 
 blit::builder! {
-    pub struct Popover<'a, T: Scalar> {
+    pub struct Popover<'a, 'label, T: Scalar> {
         new(state: &'a mut PopoverState),
         parent: Id = Id::ROOT,
         target_anchor: Anchor = Anchor::BottomLeft,
@@ -34,6 +37,11 @@ blit::builder! {
         clamp: bool = true,
         open_on_hover: bool = false,
         close: PopoverClose = PopoverClose::Click,
+        /// names the trigger and the content to assistive technology
+        #[into]
+        label: StrSource<'label> = StrSource::default(),
+        /// what the content is to assistive technology, a menu or a dialog
+        content_role: Role = Role::Dialog,
     }
 }
 
@@ -46,8 +54,8 @@ blit::builder! {
     }
 }
 
-impl<T: Scalar> Popover<'_, T> {
-    pub fn begin<'a, C>(self, mut ui: Ui<'a, C>) -> PopoverTrigger<'a, C>
+impl<'label, T: Scalar> Popover<'_, 'label, T> {
+    pub fn begin<'a, C>(self, mut ui: Ui<'a, C>) -> PopoverTrigger<'a, 'label, C>
     where
         C: Context<Scalar = T>,
     {
@@ -55,14 +63,25 @@ impl<T: Scalar> Popover<'_, T> {
         let scope = ui.scope();
         let trigger_id = ui.resolve(scope, TRIGGER);
         let content_id = ui.resolve(scope, CONTENT);
-        let (press, trigger_area) = {
+        let (press, action, trigger_area) = {
             let mut part = ui.node(trigger_id);
-            (part.interact(interact::press()), part.area())
+            (
+                part.interact(interact::press()),
+                part.interact(interact::action()),
+                part.area(),
+            )
         };
         if self.open_on_hover && press.hovered {
             state.open = true;
         } else if !self.open_on_hover && press.activated {
             state.open = !state.open;
+        } else {
+            match action {
+                Some(Actions::CLICK) => state.open = !state.open,
+                Some(Actions::EXPAND) => state.open = true,
+                Some(Actions::COLLAPSE) => state.open = false,
+                _ => {}
+            }
         }
         // requested while closed too so the opening frame knows where the trigger is
         let areas = [trigger_area, ui.node(content_id).area()];
@@ -103,6 +122,8 @@ impl<T: Scalar> Popover<'_, T> {
             press,
             hit: self.hit,
             next: PopoverContent {
+                label: self.label,
+                content_role: self.content_role,
                 root,
                 scope,
                 trigger_id,
@@ -138,22 +159,29 @@ impl<T: Scalar> Popover<'_, T> {
 }
 
 #[must_use]
-pub struct PopoverTrigger<'a, C: Context> {
+pub struct PopoverTrigger<'a, 'label, C: Context> {
     press: interact::press::Response,
     hit: Sides<C::Scalar>,
-    next: PopoverContent<'a, C>,
+    next: PopoverContent<'a, 'label, C>,
 }
 
-impl<'a, C: Context> PopoverTrigger<'a, C> {
+impl<'a, 'label, C: Context> PopoverTrigger<'a, 'label, C> {
     pub fn trigger(
         mut self,
         trigger: impl FnOnce(Ui<'_, C>, interact::press::Response, bool),
-    ) -> PopoverContent<'a, C> {
+    ) -> PopoverContent<'a, 'label, C> {
         let press = self.press;
         let open = self.next.open;
         {
             let mut node = self.next.root.child().key(self.next.scope, TRIGGER).layout(());
             node.hit(self.hit);
+            let mut semantics = Semantics::new(Role::Button)
+                .label(self.next.label)
+                .actions(Actions::CLICK | if open { Actions::COLLAPSE } else { Actions::EXPAND });
+            if open {
+                semantics = semantics.state(SemanticState::EXPANDED);
+            }
+            node.semantics(semantics);
             trigger(node.child().ui(), press, open);
         }
         self.next
@@ -161,7 +189,9 @@ impl<'a, C: Context> PopoverTrigger<'a, C> {
 }
 
 #[must_use]
-pub struct PopoverContent<'a, C: Context> {
+pub struct PopoverContent<'a, 'label, C: Context> {
+    label: StrSource<'label>,
+    content_role: Role,
     root: Container<'a, C, flex::Layout<C::Scalar>>,
     scope: Scope,
     trigger_id: Id,
@@ -171,7 +201,7 @@ pub struct PopoverContent<'a, C: Context> {
     place: absolute::Place<C::Scalar>,
 }
 
-impl<C: Context> PopoverContent<'_, C> {
+impl<C: Context> PopoverContent<'_, '_, C> {
     pub fn content(mut self, content: impl FnOnce(Ui<'_, C>)) {
         if !self.open {
             return;
@@ -184,6 +214,7 @@ impl<C: Context> PopoverContent<'_, C> {
             .place(self.trigger_id, self.place)
             .layout(());
         node.parent(self.parent).z_index(1).hit(self.hit);
+        node.semantics(Semantics::new(self.content_role).label(self.label));
         content(node.child().ui());
     }
 }
@@ -259,7 +290,7 @@ mod tests {
     }
 
     // returns (trigger_id, content_id, popover_content_node)
-    fn render(ui: Ui<'_, TestContext>, popover: Popover<'_, f32>) -> (Id, Option<Id>, Option<Id>) {
+    fn render(ui: Ui<'_, TestContext>, popover: Popover<'_, '_, f32>) -> (Id, Option<Id>, Option<Id>) {
         let mut trigger_id = Id::ROOT;
         let mut content_id = None;
         let mut part = None;
