@@ -6,6 +6,7 @@ usage: test-wasm.py <dist dir> <artefact dir> <check-colors> <chromium>
 import base64
 import hashlib
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -146,6 +147,7 @@ def main():
         except subprocess.TimeoutExpired:
             browser.kill()
         server.shutdown()
+        shutil.rmtree(profile, ignore_errors=True)
 
 
 main()

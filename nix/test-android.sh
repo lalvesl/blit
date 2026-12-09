@@ -3,24 +3,33 @@ activity=android.app.NativeActivity
 
 export HOME="$work/home" ANDROID_USER_HOME="$work/android" ANDROID_AVD_HOME="$work/android/avd"
 mkdir -p "$ANDROID_AVD_HOME"
-# private ports so a running adb server or emulator of the user is left alone
-console=$((RANDOM % 500 * 2 + 5554))
+# adb only finds emulators on console ports 5554 to 5584, take a free even one
+console=
+for port in $(shuf -i 2777-2792 -n 16 | awk '{print $1 * 2}'); do
+    if ! (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+        console=$port
+        break
+    fi
+done
+[ -n "$console" ] || { echo "error: no free emulator console port" >&2; exit 1; }
+# a private adb server, so one the user runs is left alone
 export ANDROID_ADB_SERVER_PORT=$((console + 2000))
 serial="emulator-$console"
+# a wedged emulator must not hang the script or its cleanup
+adb() { timeout 30 "$(type -P adb)" "$@"; }
 on_exit() {
     adb -s "$serial" emu kill >/dev/null 2>&1 || true
     # the emulator restarts the adb server while it shuts down, so stop it last
     for _ in $(seq 30); do
-        pgrep -f "qemu.*-avd blit" >/dev/null || break
+        kill -0 "${emu:-0}" 2>/dev/null || break
         sleep 1
     done
-    pkill -f "qemu.*-avd blit" || true
     adb kill-server >/dev/null 2>&1 || true
 }
 
 unset LD_LIBRARY_PATH VK_ADD_DRIVER_FILES
 echo "== creating the avd"
-echo no | avdmanager create avd --name blit --force --device pixel_5 \
+echo no | avdmanager create avd --name "blit-$console" --force --device pixel_5 \
     --package "system-images;android-34;google_apis;x86_64" >"$out/avd.log" 2>&1
 
 if [ -w /dev/kvm ]; then
@@ -30,7 +39,7 @@ else
     accel=off
 fi
 echo "== starting the emulator headless (accel $accel)"
-emulator -avd blit -port "$console" -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
+emulator -avd "blit-$console" -port "$console" -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
     -gpu swiftshader_indirect -accel "$accel" >"$out/emulator.log" 2>&1 &
 emu=$!
 adb start-server >/dev/null

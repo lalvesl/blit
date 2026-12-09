@@ -3,22 +3,24 @@ cargo build --release -p blit-demo --example desktop-demo 2>&1 | tail -3
 bin="$(cargo metadata --format-version 1 --no-deps | jq -r .target_directory)/release/examples/desktop-demo"
 
 echo "== running it under Xvfb"
-display=":$((RANDOM % 1000 + 100))"
-Xvfb "$display" -screen 0 1280x900x24 -nolisten tcp >"$out/xvfb.log" 2>&1 &
+# the server picks a free display itself and reports it on fd 3 once it is ready
+Xvfb -displayfd 3 -screen 0 1280x900x24 -nolisten tcp 3>"$work/displayfd" >"$out/xvfb.log" 2>&1 &
+xvfb=$!
 for _ in $(seq 100); do
-    [ -e "/tmp/.X11-unix/X${display#:}" ] && break
+    [ -s "$work/displayfd" ] && break
+    kill -0 "$xvfb" 2>/dev/null || break
     sleep 0.1
 done
-[ -e "/tmp/.X11-unix/X${display#:}" ] || { echo "error: Xvfb did not start, see $out/xvfb.log" >&2; exit 1; }
+[ -s "$work/displayfd" ] || { echo "error: Xvfb did not start, see $out/xvfb.log" >&2; exit 1; }
+display=":$(tr -d '\n' <"$work/displayfd")"
 # winit prefers wayland when it sees a wayland session, so make sure it cannot
 unset WAYLAND_DISPLAY WAYLAND_SOCKET
 export DISPLAY="$display" WINIT_UNIX_BACKEND=x11 RUST_BACKTRACE=1
 "$bin" >"$out/app.log" 2>&1 &
 app=$!
-sleep 1
 for _ in $(seq 60); do
     kill -0 "$app" 2>/dev/null || { echo "error: the app exited early" >&2; cat "$out/app.log" >&2; exit 1; }
-    magick import -window root "$out/screenshot.png" 2>>"$out/import.log"
+    magick import -window root "$out/screenshot.png" 2>>"$out/import.log" || true
     if check-colors "$out/screenshot.png" >/dev/null 2>&1; then
         break
     fi

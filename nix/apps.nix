@@ -23,6 +23,7 @@ let
           toolchain
           checkColors
           pkgs.coreutils
+          pkgs.gawk
           pkgs.findutils
           pkgs.gnugrep
           pkgs.gnused
@@ -44,9 +45,18 @@ let
         ${lib.concatMapStrings builtins.readFile files}
       '';
     };
-  app = program: {
+  app = program: description: {
     type = "app";
     program = lib.getExe program;
+    meta.description = description;
+  };
+  descriptions = {
+    test = "clippy, cargo test and the wasm32 clippy of blit-web";
+    test-wasm = "web example in headless chromium: first frame, one click";
+    test-x11 = "desktop demo under Xvfb";
+    test-wayland = "desktop demo under headless sway";
+    build-android = "APK of examples/android";
+    test-android = "the APK in a headless emulator";
   };
   checkColors = pkgs.writeShellApplication {
     name = "check-colors";
@@ -133,4 +143,4 @@ let
     };
   };
 in
-lib.mapAttrs (_: app) tests
+lib.mapAttrs (name: program: app program descriptions.${name}) tests

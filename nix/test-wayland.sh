@@ -20,7 +20,6 @@ export WAYLAND_DISPLAY="${sock##*/}"
 export WINIT_UNIX_BACKEND=wayland RUST_BACKTRACE=1
 "$bin" >"$out/app.log" 2>&1 &
 app=$!
-sleep 1
 for _ in $(seq 60); do
     kill -0 "$app" 2>/dev/null || { echo "error: the app exited early" >&2; cat "$out/app.log" >&2; exit 1; }
     grim "$out/screenshot.png" 2>>"$out/grim.log" || true

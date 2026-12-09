@@ -165,6 +165,8 @@ process-tree trap if that fails.
 - [x] `nix run .#test-android` passes in the emulator (x86_64, API 34, KVM).
 - [x] No leftover processes after pass or failure.
 - [x] `nix run .#test` passes.
+- [ ] The wgpu backend is exercised by an app (needs lavapipe or a GPU).
+- [ ] `examples/android` is linted for the android target by `nix run .#test`.
 
 ## Implementation notes
 
