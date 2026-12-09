@@ -83,14 +83,17 @@ fn main() {
         WindowAttributes::default()
             .with_title("blit / loader")
             .with_inner_size(LogicalSize::new(720, 320)),
-        |_, _, window| {
+        |proxy, _, window| {
             #[cfg(not(feature = "wgpu"))]
             let graphics = cpu::Backend::new(window.clone(), text, cpu::Config::default())?;
             #[cfg(feature = "wgpu")]
             let graphics = wgpu::Backend::new(window.clone(), text, wgpu::Config::default())?;
             Ok((
                 App {
-                    loader: Loader::new(),
+                    loader: Loader::new(move || {
+                        // wakes the idle event loop; `input` runs and a frame follows
+                        let _ = proxy.send_event(());
+                    }),
                     tickets: Vec::new(),
                     scale: 0.0,
                 },

@@ -97,23 +97,39 @@ and need no loader at all. Recommended for UI icon sets.
   `Renderer`s and, because the orphan rule forbids a blanket impl, by the
   `blit_desktop::GraphicsSink` adapter around any `GraphicsBackend`. `no_std`
   is kept: `gui` only gained the traits and `ImageTicket` (`Rc<RefCell<_>>`).
-- **Native loader** (`gui/image-native`, package `blit-image-native`): one
-  worker thread per load, results over an `mpsc` channel, `poll` creates the
-  images on the caller's thread. PNG decodes to `Luma8`, `Rgb8` or `Rgba8`
+- **Native loader** (`gui/image-native`, package `blit-image-native`): a fixed
+  pool of `min(available_parallelism, 4)` workers over a shared job queue,
+  results over an `mpsc` channel, `poll` creates the images on the caller's
+  thread. A panicking decoder is caught and fails the ticket with
+  `LoadError::Invalid`; decoded images above 2^26 pixels fail with
+  `LoadError::TooLarge` (checked from the header, before allocating). PNG decodes to `Luma8`, `Rgb8` or `Rgba8`
   (straight alpha; gray+alpha is expanded, 16-bit is cut to 8); JPEG to `Rgb8`;
   SVG to `Rgba8Premultiplied`. `ImageSource::Url` is a file path here. Features:
   `png`, `jpeg` (default), `svg` (off by default; the workspace example enables
   it so the tests cover it). Format is detected by content, not extension.
 - **SVG** is scaled to fit inside `SizeHint::physical`, keeping aspect ratio
-  (no hint: natural size), capped at 8192 px on the long side. No fonts are
+  (no hint: natural size), capped at 8192 px on the long side. The hint is
+  rounded up to a multiple of 16 physical pixels per side before rasterising,
+  so continuous zoom does not rasterise at every step. No fonts are
   loaded, so `<text>` is not drawn. Re-rasterise on a zoom or scale change by
   loading again with the new physical size.
-- **Cache** keys `(source, size)`: bytes by content hash and length, urls by
-  string; the size is part of the key only for SVG, so a PNG loaded with any
-  hint returns the same ticket. Entries are kept until `Loader::trim()`, which
-  drops those no `ImageTicket` clone refers to; call it after a zoom change.
-  Failed loads are retried by the next `load`. The hash is not collision
-  proof; equal length and 64-bit hash are treated as the same source.
+- **Cache** keys `(source, size)`. Byte sources hit by `Rc::ptr_eq` first (no
+  hashing); otherwise a hash plus a full byte comparison, so there are no
+  collisions. The size is part of the key only for SVG (bytes sniffed, urls by
+  extension, case-insensitive, ignoring `?` and `#`), so a PNG loaded with any
+  hint returns the same ticket. Entries live until `Loader::trim()` drops those
+  no `ImageTicket` clone refers to; call it once per frame or after a zoom
+  change. Failed loads are retried by the next `load`.
+- **`ImageSource::Bytes` stays `Rc<[u8]>`** (the trait is `no_std` and the web
+  loader has no threads); the native loader copies the bytes once per cache
+  miss to hand them to a worker, small next to decoding. `Arc` would remove
+  the copy but force atomics on every `no_std` user.
+- **Waking.** `Loader::new(waker)` takes a `Fn() + Send + Sync` called from a
+  worker whenever a result is queued; `Loader::default()` has none and the host
+  must poll. The example passes `proxy.send_event(())`, which makes the desktop
+  loop run `input` and build a frame, and that frame polls. The web loader needs
+  the same: its `createImageBitmap` promise callback should request an
+  animation frame.
 - **Build-time paths** (`gui/svg-path`, package `blit-svg-path`, plain `std`,
   no dependencies): `generate(name, svg)` returns Rust source with
   `NAME_VERBS`, `NAME_POINTS` and `NAME_VIEW_BOX`, meant for `build.rs` plus
@@ -126,6 +142,8 @@ and need no loader at all. Recommended for UI icon sets.
   with `createImageBitmap` and resolve tickets from its own `poll`; the trait
   and ticket are `no_std` and carry no thread assumptions. wgpu on the web can
   create the image straight from a bitmap through its own sink.
+- `tiny-skia` appears twice in `Cargo.lock` (0.11 and 0.12) only through
+  `resvg` behind the `svg` feature.
 - Example: `cargo run -p blit-demo --example loader-demo` (also with
   `--no-default-features --features wgpu`); compiled and clippy-clean, not run
   (no display).

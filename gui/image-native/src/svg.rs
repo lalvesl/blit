@@ -16,14 +16,17 @@ pub(crate) fn rasterize(bytes: &[u8], hint: SizeHint) -> Result<Decoded, LoadErr
     let tree = usvg::Tree::from_data(bytes, &usvg::Options::default(), &usvg::Resolvers::default())
         .map_err(|_| LoadError::Invalid)?;
     let natural = tree.size();
-    if !(natural.width() > 0.0 && natural.height() > 0.0 && natural.width().is_finite() && natural.height().is_finite()) {
+    if !(natural.width() > 0.0 && natural.height() > 0.0 && natural.width().is_finite() && natural.height().is_finite())
+    {
         return Err(LoadError::Invalid);
     }
     let fitted = hint
         .physical
         .map(|size| (size.width as f32 / natural.width()).min(size.height as f32 / natural.height()))
         .filter(|scale| scale.is_finite() && *scale > 0.0);
-    let scale = fitted.unwrap_or(1.0).min(MAX_SIDE / natural.width().max(natural.height()));
+    let scale = fitted
+        .unwrap_or(1.0)
+        .min(MAX_SIDE / natural.width().max(natural.height()));
     let width = (natural.width() * scale).ceil().max(1.0) as u32;
     let height = (natural.height() * scale).ceil().max(1.0) as u32;
     check_size(u64::from(width), u64::from(height))?;

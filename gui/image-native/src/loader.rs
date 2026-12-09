@@ -188,7 +188,9 @@ impl ImageLoader for Loader {
         let id = self.next;
         self.next += 1;
         self.waiting.insert(id, ticket.clone());
-        let hint = SizeHint { physical: size.or(hint.physical) };
+        let hint = SizeHint {
+            physical: size.or(hint.physical),
+        };
         let (owned, source) = match source {
             ImageSource::Bytes(bytes) => {
                 let mut hasher = DefaultHasher::new();
@@ -202,7 +204,11 @@ impl ImageLoader for Loader {
             size,
             ticket: ticket.clone(),
         });
-        let job = Job { id, source: owned, hint };
+        let job = Job {
+            id,
+            source: owned,
+            hint,
+        };
         if self.jobs.send(job).is_err() {
             ticket.resolve(LoadState::Failed(LoadError::Unavailable));
             self.waiting.remove(&id);

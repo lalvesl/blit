@@ -18,7 +18,6 @@ path = "demo.rs"
 blit-svg-path.workspace = true
 
 [dependencies]
-blit-image-native = { workspace = true, features = ["svg"] }
 blit.workspace = true
 blit-widget.workspace = true
 blit-desktop = { path = "../desktop", default-features = false }
@@ -29,6 +28,9 @@ blit-wgpu = { workspace = true, optional = true }
 wgpu = { workspace = true, optional = true }
 bytemuck = { version = "1", features = ["derive"], optional = true }
 blit-text-parley.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+blit-image-native = { workspace = true, features = ["svg"] }
 
 [target.'cfg(unix)'.dependencies]
 blit-tui = { path = "../tui" }
