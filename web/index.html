@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>blit web</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #18181e; }
+  /* the canvas is sized by the css, the module matches its pixel size to it */
+  #canvas { display: block; width: 100vw; height: 100vh; outline: none; }
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="0"></canvas>
+<script type="module">
+  import init from "./pkg/hello.js";
+  init().catch((error) => console.error(error));
+</script>
+</body>
+</html>
