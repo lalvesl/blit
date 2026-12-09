@@ -334,6 +334,9 @@ impl<A: Application> Runner<A> {
                 .profiler
                 .mark(stages.layout, || self.started_at.elapsed());
         }
+        if std::mem::take(&mut self.context.as_mut().preferences_dirty) {
+            self.update_preferences();
+        }
         {
             let desktop = self.context.as_mut();
             if std::mem::take(&mut desktop.paste_requested)
@@ -381,6 +384,9 @@ impl<A: Application> ApplicationHandler<Event<A::Input>> for Runner<A> {
         let request_frame = match event {
             Event::Input(input) => {
                 self.app.input(input);
+                if std::mem::take(&mut self.context.as_mut().preferences_dirty) {
+                    self.update_preferences();
+                }
                 true
             }
             Event::TasksReady => self.executor.run_ready(&mut self.app),
