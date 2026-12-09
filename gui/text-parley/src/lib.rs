@@ -99,7 +99,11 @@ impl Backend {
 
     /// ordered fallback families for text of one script, consulted before platform fallback
     /// families are looked up by name in `fonts` so they must be registered first, unknown names are skipped
-    pub fn script_fallback<'a>(mut self, script: parley::fontique::Script, families: impl IntoIterator<Item = &'a str>) -> Self {
+    pub fn script_fallback<'a>(
+        mut self,
+        script: parley::fontique::Script,
+        families: impl IntoIterator<Item = &'a str>,
+    ) -> Self {
         let ids: Vec<_> = families
             .into_iter()
             .filter_map(|name| self.fonts.collection.family_id(name))
@@ -619,7 +623,12 @@ impl TextSystem for Backend {
 impl Backend {
     fn chain(&self, stack: usize) -> Vec<FontFamilyName<'static>> {
         let mut chain: Vec<FontFamilyName<'static>> = Vec::new();
-        for family in self.stacks[stack].1.iter().chain(&self.fallbacks).chain(&self.last_resort) {
+        for family in self.stacks[stack]
+            .1
+            .iter()
+            .chain(&self.fallbacks)
+            .chain(&self.last_resort)
+        {
             if !chain.contains(family) {
                 chain.push(family.clone());
             }
@@ -1173,7 +1182,10 @@ mod tests {
         };
 
         assert!(missing_glyphs(&mut backend(&[]), text) > 0);
-        assert_eq!(missing_glyphs(&mut backend(&[1]), "Latin \u{25cf} \u{2192} \u{2190} \u{2713}"), 0);
+        assert_eq!(
+            missing_glyphs(&mut backend(&[1]), "Latin \u{25cf} \u{2192} \u{2190} \u{2713}"),
+            0
+        );
         assert!(missing_glyphs(&mut backend(&[1]), text) > 0);
         assert_eq!(missing_glyphs(&mut backend(&[1, 2]), text), 0);
     }
@@ -1205,11 +1217,19 @@ mod tests {
         let (fonts, names) = context(&[FONT, &emoji]);
         let primary = FontFamilyName::Named(names[0].clone().into());
         let fallback = FontFamilyName::Named(names[1].clone().into());
-        let mut backend = Backend::new(fonts).font(FontId::default(), [primary]).fallback([fallback]);
+        let mut backend = Backend::new(fonts)
+            .font(FontId::default(), [primary])
+            .fallback([fallback]);
         assert_eq!(missing_glyphs(&mut backend, "\u{1f600}"), 0);
         let run = backend.text_run("\u{1f600}", TextStyle::new().size(32.0));
         let scratch = ScratchBuffer::default();
-        let key = backend.resolve(LogicalRect::new(0.0, 0.0, 200.0, 100.0), &TextRequest::new(run), 1.0, &scratch)[0].key;
+        let key = backend.resolve(
+            LogicalRect::new(0.0, 0.0, 200.0, 100.0),
+            &TextRequest::new(run),
+            1.0,
+            &scratch,
+        )[0]
+        .key;
         let image = backend.rasterize(key);
         assert_eq!(image.format, GlyphFormat::Rgba8);
         assert!(image.pixels.chunks(4).any(|pixel| pixel[3] > 0));
