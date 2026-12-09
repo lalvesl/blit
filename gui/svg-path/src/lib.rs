@@ -53,6 +53,8 @@ pub enum Error {
     MissingMove,
     /// the document has no `<path d>` element
     NoPath,
+    /// the root `<svg>` has neither a `viewBox` nor a `width` and `height`
+    NoViewBox,
 }
 
 impl std::fmt::Display for Error {
@@ -62,6 +64,7 @@ impl std::fmt::Display for Error {
             Self::Syntax(at) => write!(f, "invalid path data at byte {at}"),
             Self::MissingMove => f.write_str("path data does not start with a move"),
             Self::NoPath => f.write_str("no <path d=\"...\"> element found"),
+            Self::NoViewBox => f.write_str("the svg has no viewBox or size"),
         }
     }
 }
@@ -117,7 +120,8 @@ impl Reader<'_> {
         }
         std::str::from_utf8(&self.data[start..self.at])
             .ok()
-            .and_then(|text| text.parse().ok())
+            .and_then(|text| text.parse::<f32>().ok())
+            .filter(|value| value.is_finite())
             .ok_or(Error::Syntax(start))
     }
 
@@ -237,8 +241,9 @@ pub fn parse(d: &str) -> Result<Vec<Segment>, Error> {
 /// this is a scanner, not an xml parser: it handles quoted attributes in any order and ignores
 /// comments, but not entities or CDATA
 pub fn path_data(svg: &str) -> Vec<String> {
+    let svg = strip_comments(svg);
     let mut out = Vec::new();
-    let mut rest = svg;
+    let mut rest = svg.as_str();
     while let Some(open) = rest.find("<path") {
         rest = &rest[open + 5..];
         let Some(end) = rest.find('>') else {
@@ -257,6 +262,7 @@ pub fn path_data(svg: &str) -> Vec<String> {
 
 /// returns the view box of the root `<svg>` element, falling back to its `width` and `height`
 pub fn view_box(svg: &str) -> Option<[f32; 4]> {
+    let svg = strip_comments(svg);
     let start = svg.find("<svg")?;
     let tag = &svg[start..start + svg[start..].find('>')?];
     if let Some(value) = attribute(tag, "viewBox") {
@@ -270,6 +276,32 @@ pub fn view_box(svg: &str) -> Option<[f32; 4]> {
     }
     let size = |name| attribute(tag, name)?.trim_end_matches("px").parse::<f32>().ok();
     Some([0.0, 0.0, size("width")?, size("height")?])
+}
+
+fn strip_comments(svg: &str) -> String {
+    let mut out = String::with_capacity(svg.len());
+    let mut rest = svg;
+    while let Some(start) = rest.find("<!--") {
+        out.push_str(&rest[..start]);
+        match rest[start..].find("-->") {
+            Some(end) => rest = &rest[start + end + 3..],
+            None => return out,
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// makes a valid upper case Rust identifier out of an icon name
+fn identifier(name: &str) -> String {
+    let mut ident: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' })
+        .collect();
+    if ident.is_empty() || ident.starts_with(|c: char| c.is_ascii_digit()) {
+        ident.insert(0, '_');
+    }
+    ident
 }
 
 fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
@@ -293,6 +325,8 @@ fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
 }
 
 /// converts every path of an svg document into Rust constants named after `name`
+///
+/// `name` is turned into an upper case identifier: other characters become `_` and a leading digit gets a `_` prefix
 ///
 /// all `<path>` elements are merged into one verb and point list, in document order
 pub fn generate(name: &str, svg: &str) -> Result<String, Error> {
@@ -325,7 +359,8 @@ pub fn generate(name: &str, svg: &str) -> Result<String, Error> {
             }
         }
     }
-    let upper = name.to_ascii_uppercase();
+    let [x, y, width, height] = view_box(svg).ok_or(Error::NoViewBox)?;
+    let upper = identifier(name);
     let mut code = String::new();
     let _ = writeln!(code, "pub const {upper}_VERBS: &[::blit_gui::path::Verb] = &[");
     for verb in verbs {
@@ -337,7 +372,6 @@ pub fn generate(name: &str, svg: &str) -> Result<String, Error> {
         let _ = writeln!(code, "    ::blit::LogicalPoint::new({:?}, {:?}),", pair[0], pair[1]);
     }
     code.push_str("];\n");
-    let [x, y, width, height] = view_box(svg).unwrap_or([0.0, 0.0, 0.0, 0.0]);
     let _ = writeln!(
         code,
         "pub const {upper}_VIEW_BOX: [f32; 4] = [{x:?}, {y:?}, {width:?}, {height:?}];"

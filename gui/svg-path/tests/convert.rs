@@ -79,8 +79,33 @@ fn generates_constants() {
     assert!(code.contains("::blit_gui::path::Verb::Cubic,"));
     assert!(code.contains("::blit::LogicalPoint::new(5.0, 12.5),"));
     assert!(code.contains("pub const CHECK_VIEW_BOX: [f32; 4] = [0.0, 0.0, 24.0, 24.0];"));
-    // verbs and points stay consistent: the verbs' point counts add up to the points emitted
-    let verbs = code.matches("::Verb::").count() - 1;
+    let verbs: Vec<usize> = code
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("::blit_gui::path::Verb::"))
+        .map(|verb| match verb.trim_end_matches(',') {
+            "Move" | "Line" => 1,
+            "Quad" => 2,
+            "Cubic" => 3,
+            "Close" => 0,
+            other => panic!("{other}"),
+        })
+        .collect();
     let points = code.matches("LogicalPoint::new").count();
-    assert!(verbs > 0 && points > 0);
+    assert_eq!(verbs.iter().sum::<usize>(), points);
+    assert_eq!(verbs.len(), 14);
+}
+
+#[test]
+fn names_become_identifiers() {
+    let code = generate("arrow-left", CHECK).unwrap();
+    assert!(code.contains("pub const ARROW_LEFT_VERBS"));
+    assert!(generate("2x", CHECK).unwrap().contains("pub const _2X_POINTS"));
+}
+
+#[test]
+fn comments_viewbox_and_numbers() {
+    let svg = "<svg viewBox=\"0 0 8 8\"><!-- <path d=\"M0 0\"/> --><path d=\"M1 1h2\"/></svg>";
+    assert_eq!(path_data(svg), ["M1 1h2"]);
+    assert_eq!(generate("a", "<svg><path d=\"M0 0\"/></svg>"), Err(Error::NoViewBox));
+    assert!(matches!(parse("M1e999 0"), Err(Error::Syntax(_))));
 }
