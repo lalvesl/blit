@@ -2306,7 +2306,11 @@ fn text_scale_reflows_widgets_without_clipping_text() {
                 "{:?} at {text_scale}: {area:?} holds {natural:?}",
                 label.text
             );
-            assert!(area.x + area.width <= WIDTH as f32 + 0.01, "{:?} at {text_scale}", label.text);
+            assert!(
+                area.x + area.width <= WIDTH as f32 + 0.01,
+                "{:?} at {text_scale}",
+                label.text
+            );
         }
 
         // every inked pixel lies inside some label box
@@ -2334,7 +2338,10 @@ fn text_scale_reflows_widgets_without_clipping_text() {
     }
 
     // text grows with the scale and the wrapped paragraph takes more lines
-    assert!(heights[1] > heights[0] * 1.4 && heights[2] > heights[0] * 1.9, "{heights:?}");
+    assert!(
+        heights[1] > heights[0] * 1.4 && heights[2] > heights[0] * 1.9,
+        "{heights:?}"
+    );
     assert!(
         paragraph_heights[1] > paragraph_heights[0] * 1.5 && paragraph_heights[2] > paragraph_heights[1] * 1.2,
         "{paragraph_heights:?}"
