@@ -39,6 +39,7 @@ pub struct Backend {
     sources: DeferredCache<SourceKey, CachedSource, UnitWeight>,
     font_faces: DeferredCache<FontFaceKey, parley::FontData, UnitWeight>,
     subpixel_shift: u8,
+    text_scale: f32,
 }
 
 impl Backend {
@@ -54,6 +55,7 @@ impl Backend {
             sources: DeferredCache::new(UnitWeight, DEFAULT_CACHE_CAPACITY),
             font_faces: DeferredCache::new(UnitWeight, DEFAULT_FONT_FACE_CAPACITY),
             subpixel_shift: 2,
+            text_scale: 1.0,
         }
     }
 
@@ -115,14 +117,15 @@ impl TextSystem for Backend {
             spans: if valid { spans } else { &[] },
             style: ResolvedStyle {
                 stack: base_stack,
-                size: style.size,
-                line_height: style.line_height,
+                size: style.size * self.text_scale,
+                line_height: scale_line_height(style.line_height, self.text_scale),
                 weight: style.weight,
                 stretch: style.stretch,
                 style: style.style,
                 settings: style.settings,
             },
             stacks: &self.stacks,
+            text_scale: self.text_scale,
         };
         if query.spans.len() == 1 && query.resolve(&query.spans[0]) == query.style {
             query.spans = &[];
@@ -580,6 +583,16 @@ impl TextSystem for Backend {
         self.sources.trim_unvisited();
         self.font_faces.trim_to_weight();
     }
+
+    fn set_text_scale(&mut self, scale: f32) {
+        if scale.is_finite() && scale > 0.0 {
+            self.text_scale = scale;
+        }
+    }
+
+    fn text_scale(&self) -> f32 {
+        self.text_scale
+    }
 }
 
 impl Backend {
@@ -920,6 +933,7 @@ struct SourceQuery<'a> {
     spans: &'a [Span<'a>],
     style: ResolvedStyle<'a>,
     stacks: &'a [(FontId, Box<[FontFamilyName<'static>]>)],
+    text_scale: f32,
 }
 
 impl<'a> SourceQuery<'a> {
@@ -931,8 +945,11 @@ impl<'a> SourceQuery<'a> {
                     .position(|(stack_id, _)| *stack_id == id)
                     .unwrap_or(0)
             }),
-            size: span.style.size.unwrap_or(self.style.size),
-            line_height: span.style.line_height.unwrap_or(self.style.line_height),
+            size: span.style.size.map_or(self.style.size, |size| size * self.text_scale),
+            line_height: span
+                .style
+                .line_height
+                .map_or(self.style.line_height, |height| scale_line_height(height, self.text_scale)),
             weight: span.style.weight.unwrap_or(self.style.weight),
             stretch: span.style.stretch.unwrap_or(self.style.stretch),
             style: span.style.style.unwrap_or(self.style.style),
@@ -1045,6 +1062,13 @@ fn align_offset_y(align: VerticalAlign, area_height: f32, content_height: f32) -
     }
 }
 
+fn scale_line_height(height: LineHeight, scale: f32) -> LineHeight {
+    match height {
+        LineHeight::Absolute(pixels) => LineHeight::Absolute(pixels * scale),
+        metrics => metrics,
+    }
+}
+
 fn hash_style<H: Hasher>(style: ResolvedStyle<'_>, state: &mut H) {
     let float_bits = |value: f32| if value == 0.0 { 0 } else { value.to_bits() };
     style.stack.hash(state);
@@ -1114,6 +1138,39 @@ mod tests {
             assert!((measured.height - height).abs() < 0.001, "{size}");
             assert_eq!(glyphs[0].origin.y, baseline.round() as i32, "{size}");
         }
+    }
+
+    #[test]
+    fn text_scale_multiplies_sizes_before_shaping() {
+        let mut backend = setup();
+        let spans = [Span::new(0..5).style(SpanStyle::new().size(20.0).line_height(LineHeight::Absolute(30.0)))];
+        let style = TextStyle::new().size(10.0).line_height(LineHeight::Absolute(15.0));
+        let measure = |backend: &mut Backend, wrap_width| {
+            let plain = backend.text_run("hello world", style);
+            let rich = backend.rich_text("hello world", &spans, style);
+            let options = TextOptions::new().wrap(TextWrap::Word);
+            (
+                backend.measure(plain, wrap_width, options).natural,
+                backend.measure(rich, wrap_width, options).natural,
+            )
+        };
+        let (plain, rich) = measure(&mut backend, None);
+        assert_eq!(backend.text_scale(), 1.0);
+        for scale in [1.5, 2.0] {
+            backend.set_text_scale(scale);
+            let (scaled_plain, scaled_rich) = measure(&mut backend, None);
+            assert!((scaled_plain.width - plain.width * scale).abs() < 0.01 * scale);
+            assert!((scaled_plain.height - plain.height * scale).abs() < 0.001);
+            assert!((scaled_rich.height - rich.height * scale).abs() < 0.001);
+            // a width that fitted one line at scale 1 wraps once text grows
+            let narrow = measure(&mut backend, Some(plain.width + 1.0)).0;
+            assert!(narrow.height > scaled_plain.height);
+        }
+        backend.set_text_scale(f32::NAN);
+        backend.set_text_scale(0.0);
+        assert_eq!(backend.text_scale(), 2.0);
+        backend.set_text_scale(1.0);
+        assert_eq!(measure(&mut backend, None).0, plain);
     }
 
     #[test]
