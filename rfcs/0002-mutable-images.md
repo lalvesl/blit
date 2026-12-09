@@ -2,7 +2,7 @@
 
 |                |                                          |
 | -------------- | ---------------------------------------- |
-| **Status**     | PLANNED                                  |
+| **Status**     | IMPLEMENTED                                |
 | **Area**       | `gui`, `gui/cpu`, `gui/gpu`, `desktop` |
 | **Branch**     | `feat/image-mutable` (base `rfc/roadmap`) |
 | **Depends on** | 0001 |
@@ -61,11 +61,39 @@ impl Renderer {
 
 ## Open questions
 
-- Should `ImagePixels::Static` images be updatable, or rejected with an error?
+None.
 
 ## Done when
 
-- [ ] `update_image` and `update_image_region` on CPU, wgpu and `desktop`.
-- [ ] Test: updating a visible image damages exactly its patches (CPU).
-- [ ] Test: wgpu image updated in place keeps its handle id and renders the new pixels.
-- [ ] An example animates an image by updating it every frame.
+- [x] `update_image` and `update_image_region` on CPU, wgpu and `desktop`.
+- [x] Test: updating a visible image damages exactly its patches (CPU).
+- [x] Test: wgpu image updated in place keeps its handle id and renders the new pixels.
+- [x] An example animates an image by updating it every frame.
+
+## Implementation notes
+
+- **Static pixels** are updatable. `update_image` takes the new `ImageData` as is.
+  `update_image_region` copies a `Static` buffer to owned storage on the first
+  write (CPU only; wgpu keeps no CPU copy).
+- **Errors** are `ImageError`: `Unknown` (no such live image, or the shared empty
+  texture used for images larger than the device limit), `Mismatch` (size, format
+  or texture rectangle differ), `OutOfBounds`, `InvalidData` (stride or slice too
+  small). `ImageLayout` in `blit-gui` holds the shared checks.
+- **Generation.** The shared `ImageHandle` counts updates, but a shared counter
+  cannot tell the previous display list from the current one, so each renderer
+  copies it into `Image::generation` when painting. It is part of `Hash` and
+  `PartialEq`, which makes both damage trackers see the change. Consequence: call
+  an update before painting the frame; an update between paint and render is
+  drawn but only damaged on the next frame.
+- **CPU damage** is exactly the on-screen patches of the image (tested with
+  tile size 1 and the command tracker). Updating re-scans the whole image for
+  alpha spans and opacity, even for a region update.
+- Handles are arena indices; a handle from another renderer is not detected.
+- `blit-gui::Image` has a new public `generation` field, set by renderers.
+- The web host (0004) does not exist yet; it forwards to the CPU renderer.
+- wgpu in-place update is verified by `gui/gpu/tests/image_update.rs`, which
+  renders and reads back. It runs on a Vulkan adapter when one exists (it did on
+  the development machine) and returns early otherwise; the validation test in
+  `gui/gpu/src/test.rs` uses the noop device and always runs.
+- Example: `examples/image.rs` (`cargo run -p blit-demo --example image-demo`,
+  also with `--no-default-features --features wgpu`); only compiled, not run.
