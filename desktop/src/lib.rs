@@ -11,7 +11,10 @@
 //! - `cpu` renders on the cpu with [`cpu::Backend`]
 //! - `wgpu` renders with wgpu with [`wgpu::Backend`]
 //!
-//! the default `accesskit` feature exposes the semantic tree to screen readers while one is attached
+//! the default `accesskit` feature exposes the semantic tree to screen readers while one is attached.
+//! on linux it pulls in a D-Bus stack (`zbus` and `atspi`, through `accesskit_unix`) that every
+//! build of the crate then compiles; depend on this crate with `default-features = false` to leave
+//! it out
 //!
 //! # custom context
 //!
@@ -96,7 +99,9 @@ impl<T> EventLoopProxy<T> {
             .send_event(event_loop::Event::Input(input))
             .map_err(|error| match error.0 {
                 event_loop::Event::Input(input) => EventLoopClosed(input),
-                _ => unreachable!(),
+                event_loop::Event::TasksReady | event_loop::Event::Paste(_) => unreachable!(),
+                #[cfg(feature = "accesskit")]
+                event_loop::Event::Access(_) => unreachable!(),
             })
     }
 }

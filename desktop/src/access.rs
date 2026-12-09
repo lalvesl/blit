@@ -45,11 +45,10 @@ impl Access {
 
     /// sends the frame's changes, `scale` converts the tree's coordinates to physical pixels
     pub fn update(&mut self, tree: &SemanticTree<'_, f32>, scale: f32) {
-        let focus = focus(tree);
-        let idle = tree.changed().len() == 0 && tree.removed().is_empty();
-        if !self.full && idle && self.focus == Some(focus) {
+        if !needs_update(self.full, self.focus, tree) {
             return;
         }
+        let focus = focus(tree);
         let full = self.full;
         let mut sent = false;
         self.adapter.update_if_active(|| {
@@ -71,6 +70,11 @@ pub fn node_id(id: Id) -> NodeId {
 /// the node an accesskit node id names
 pub fn id_of(node: NodeId) -> Option<Id> {
     Id::from_bits(node.0)
+}
+
+/// whether a frame has anything to tell accesskit, given what it was last told
+fn needs_update(full: bool, told_focus: Option<NodeId>, tree: &SemanticTree<'_, f32>) -> bool {
+    full || tree.changed().len() != 0 || !tree.removed().is_empty() || told_focus != Some(focus(tree))
 }
 
 fn focus(tree: &SemanticTree<'_, f32>) -> NodeId {
@@ -247,8 +251,14 @@ const ACTIONS: [(Actions, AccessAction); 12] = [
     (Actions::COLLAPSE, AccessAction::Collapse),
 ];
 
-/// the input an assistive technology's request stands for, none when blit has no such action
+/// the input an assistive technology's request stands for, none when blit has no such action or
+/// the request targets another tree
+///
+/// an id that is dead by the time the input is built is dropped by the tree, see `actions_for_removed_nodes_are_dropped` in blit's tests
 pub fn input(request: &ActionRequest) -> Option<Input<f32>> {
+    if request.target_tree != TreeId::ROOT {
+        return None;
+    }
     let node = id_of(request.target_node)?;
     let action = match (request.action, &request.data) {
         (AccessAction::Focus, _) => Action::Focus,
@@ -484,6 +494,17 @@ mod tests {
     }
 
     #[test]
+    fn requests_for_another_tree_are_dropped() {
+        let request = ActionRequest {
+            action: AccessAction::Click,
+            target_tree: TreeId(accesskit::Uuid::from_u128(1)),
+            target_node: node_id(Id::ROOT),
+            data: None,
+        };
+        assert_eq!(input(&request), None);
+    }
+
+    #[test]
     fn actions_round_trip() {
         let target = Id::ROOT;
         let request = |action, data| ActionRequest {
@@ -614,6 +635,122 @@ mod tests {
         scene(&mut tree, &[1], false, false, "a");
         let semantics = tree.semantics().unwrap();
         assert_eq!(focus(&semantics), node_id(semantics.root().id()));
+    }
+
+    #[derive(Clone, Copy)]
+    struct Probe;
+
+    impl blit::Interact<()> for Probe {
+        type State = ();
+        type Response = ();
+
+        fn update(&self, _: &mut (), _: &mut blit::InteractCx<'_, f32>) {}
+    }
+
+    /// buttons keyed `buttons`, with `focus` asked to take focus, and an undescribed widget keyed 99
+    fn focus_scene(tree: &mut BlitTree<()>, buttons: &[u32], focus: Option<u32>) {
+        // focus settles one frame after it is asked for
+        for _ in 0..2 {
+            focus_frame(tree, buttons, focus);
+        }
+    }
+
+    fn focus_frame(tree: &mut BlitTree<()>, buttons: &[u32], focus: Option<u32>) {
+        {
+            frame(tree, |mut ui| {
+                if let Some(key) = focus {
+                    let target = ui.resolve(Scope::ROOT, key);
+                    ui.node(target).focus();
+                }
+                let mut root = ui.layout(Overlay);
+                for &key in buttons {
+                    let mut node = root.child().key(Scope::ROOT, key).ui();
+                    node.semantics(Semantics::new(Role::Button).focusable(true));
+                    node.constrain(Constraints::tight(Size::new(10.0, 4.0)));
+                    node.interact(Probe);
+                }
+                if focus == Some(99) {
+                    let mut node = root.child().key(Scope::ROOT, 99u32).ui();
+                    node.constrain(Constraints::tight(Size::new(10.0, 4.0)));
+                    node.interact(Probe);
+                }
+            });
+        }
+    }
+
+    fn button_id(tree: &BlitTree<()>, label_index: usize) -> NodeId {
+        let semantics = tree.semantics().unwrap();
+        let nodes: Vec<_> = semantics.nodes().filter(|node| node.role() == Role::Button).collect();
+        node_id(nodes[label_index].id())
+    }
+
+    #[test]
+    fn a_focused_button_is_the_focus() {
+        let mut tree = collecting();
+        let mut mirror = Mirror::default();
+        focus_scene(&mut tree, &[7, 8], None);
+        mirror.apply(update(&tree.semantics().unwrap(), 1.0, true));
+        assert_eq!(mirror.focus, Some(node_id(tree.semantics().unwrap().root().id())));
+        focus_scene(&mut tree, &[7, 8], Some(8));
+        let semantics = tree.semantics().unwrap();
+        let focused = semantics.focused().expect("the button is focused");
+        assert_eq!(node_id(focused), button_id(&tree, 1));
+        mirror.apply(update(&semantics, 1.0, false));
+        assert_eq!(mirror.focus, Some(button_id(&tree, 1)));
+        assert_same(&mirror, &tree);
+    }
+
+    #[test]
+    fn moving_focus_alone_sends_an_update() {
+        let mut tree = collecting();
+        focus_scene(&mut tree, &[7, 8], Some(7));
+        let told = Some(focus(&tree.semantics().unwrap()));
+        assert_eq!(told, Some(button_id(&tree, 0)));
+        assert!(!needs_update(false, told, &tree.semantics().unwrap()));
+        focus_scene(&mut tree, &[7, 8], Some(8));
+        let semantics = tree.semantics().unwrap();
+        assert_eq!(semantics.changed().len(), 0);
+        assert!(semantics.removed().is_empty());
+        assert!(needs_update(false, told, &semantics));
+        assert_eq!(update(&semantics, 1.0, false).focus, button_id(&tree, 1));
+    }
+
+    #[test]
+    fn updates_are_needed_for_the_first_frame_and_for_changes() {
+        let mut tree = collecting();
+        focus_scene(&mut tree, &[7], Some(7));
+        let semantics = tree.semantics().unwrap();
+        assert!(needs_update(true, Some(focus(&semantics)), &semantics));
+        assert!(needs_update(false, None, &semantics));
+        focus_frame(&mut tree, &[7, 8], Some(7));
+        let semantics = tree.semantics().unwrap();
+        assert!(needs_update(false, Some(focus(&semantics)), &semantics));
+    }
+
+    #[test]
+    fn focus_falls_back_to_the_root_when_the_node_goes() {
+        let mut tree = collecting();
+        let mut mirror = Mirror::default();
+        focus_scene(&mut tree, &[7, 8], Some(7));
+        mirror.apply(update(&tree.semantics().unwrap(), 1.0, true));
+        assert_eq!(mirror.focus, Some(button_id(&tree, 0)));
+        focus_frame(&mut tree, &[8], None);
+        let semantics = tree.semantics().unwrap();
+        let root = node_id(semantics.root().id());
+        let update = update(&semantics, 1.0, false);
+        assert_eq!(update.focus, root);
+        assert!(update.nodes.iter().any(|(id, _)| *id == root));
+        mirror.apply(update);
+        assert_same(&mirror, &tree);
+    }
+
+    #[test]
+    fn focus_on_an_undescribed_widget_is_the_root() {
+        let mut tree = collecting();
+        focus_scene(&mut tree, &[7], Some(99));
+        let semantics = tree.semantics().unwrap();
+        assert_eq!(semantics.focused(), None);
+        assert_eq!(update(&semantics, 1.0, true).focus, node_id(semantics.root().id()));
     }
 
     #[test]

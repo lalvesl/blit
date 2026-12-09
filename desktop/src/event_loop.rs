@@ -412,6 +412,7 @@ impl<A: Application> ApplicationHandler<Event<A::Input>> for Runner<A> {
                     None => false,
                 },
                 accesskit_winit::WindowEvent::AccessibilityDeactivated => {
+                    self.access.reset();
                     self.tree.set_semantics(false);
                     false
                 }
