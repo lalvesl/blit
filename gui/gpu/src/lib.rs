@@ -469,7 +469,7 @@ impl Renderer {
     pub fn update_image(&mut self, image: &ImageHandle, data: ImageData) -> Result<(), ImageError> {
         let stored = self.images.get(image.id().into()).ok_or(ImageError::Unknown)?;
         let (Some(texture), layout) = (&stored.texture, stored.layout) else {
-            return Err(ImageError::Unknown);
+            return Err(ImageError::Unsupported);
         };
         layout.check_update(&data)?;
         let size = wgpu::Extent3d {
@@ -503,7 +503,7 @@ impl Renderer {
     ) -> Result<(), ImageError> {
         let stored = self.images.get(image.id().into()).ok_or(ImageError::Unknown)?;
         let (Some(texture), layout) = (&stored.texture, stored.layout) else {
-            return Err(ImageError::Unknown);
+            return Err(ImageError::Unsupported);
         };
         layout.check_region(region, pixels, stride_bytes)?;
         let origin = wgpu::Origin3d {

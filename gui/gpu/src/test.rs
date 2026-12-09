@@ -194,6 +194,6 @@ fn image_updates_validate_and_bump_generation() {
     ));
     assert_eq!(
         renderer.update_image_region(&oversized, region(0, 1), &[0], 1),
-        Err(ImageError::Unknown)
+        Err(ImageError::Unsupported)
     );
 }

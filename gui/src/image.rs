@@ -24,8 +24,8 @@ blit::builder! {
         nine_slice: Option<NineSlice> = None,
         horizontal_tiling: ImageTiling = ImageTiling::None,
         vertical_tiling: ImageTiling = ImageTiling::None,
-        #[doc = "pixel generation of the image when this request was recorded, set by renderers when painting"]
-        generation: u32 = 0,
+        #[doc = "set by renderers when painting"]
+        generation: ImageGeneration = ImageGeneration(0),
     }
 }
 
@@ -56,6 +56,15 @@ where
 }
 
 impl Image {
+    /// copies the request and records the current pixel generation of its image for damage comparison
+    #[doc(hidden)]
+    pub fn recorded(&self) -> Self {
+        Self {
+            generation: ImageGeneration(self.image.generation()),
+            ..self.clone()
+        }
+    }
+
     /// resolves image fit and slicing into patches for renderer backends
     pub fn for_each_patch(&self, area: LogicalRect, scale_factor: f32, mut emit: impl FnMut(ImagePatch)) {
         let source_size = self.image.size();
@@ -203,6 +212,12 @@ impl Image {
     }
 }
 
+/// pixel generation of an image when a request was recorded
+///
+/// only renderers produce meaningful values
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ImageGeneration(u32);
+
 impl Hash for Image {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.image.id().hash(state);
@@ -296,44 +311,54 @@ impl ImageData {
         }
     }
 
+    /// panics when the geometry or the pixel buffer is inconsistent
     pub fn validate(&self) {
-        assert!(self.size.width > 0 && self.size.height > 0);
-        assert!(self.texture_rect.width > 0 && self.texture_rect.height > 0);
-        assert!(
-            self.texture_rect
-                .x
-                .checked_add(self.texture_rect.width)
-                .is_some_and(|right| right <= self.size.width)
-        );
-        assert!(
-            self.texture_rect
-                .y
-                .checked_add(self.texture_rect.height)
-                .is_some_and(|bottom| bottom <= self.size.height)
-        );
-        let row_bytes = (self.texture_rect.width as usize)
-            .checked_mul(self.format.bytes_per_pixel())
-            .expect("image row is too large");
-        assert!(self.stride_bytes >= row_bytes);
-        let len = (self.texture_rect.height as usize - 1)
-            .checked_mul(self.stride_bytes)
-            .and_then(|offset| offset.checked_add(row_bytes))
-            .expect("image data is too large");
-        assert!(len <= self.pixels.bytes().len());
+        assert!(self.try_validate().is_ok(), "invalid image data");
+    }
+
+    /// checks the geometry and that the pixel buffer covers the texture rectangle
+    pub fn try_validate(&self) -> Result<(), ImageError> {
+        let texture = self.texture_rect;
+        let inside = |start: u32, length: u32, extent: u32| {
+            length > 0 && start.checked_add(length).is_some_and(|end| end <= extent)
+        };
+        if self.size.width == 0
+            || self.size.height == 0
+            || !inside(texture.x, texture.width, self.size.width)
+            || !inside(texture.y, texture.height, self.size.height)
+        {
+            return Err(ImageError::InvalidData);
+        }
+        let row_bytes = (texture.width as usize).checked_mul(self.format.bytes_per_pixel());
+        let length = row_bytes.and_then(|row_bytes| {
+            (texture.height as usize - 1)
+                .checked_mul(self.stride_bytes)
+                .and_then(|offset| offset.checked_add(row_bytes))
+        });
+        match (row_bytes, length) {
+            (Some(row_bytes), Some(length))
+                if self.stride_bytes >= row_bytes && length <= self.pixels.bytes().len() =>
+            {
+                Ok(())
+            }
+            _ => Err(ImageError::InvalidData),
+        }
     }
 }
 
 /// reason an image update was rejected
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImageError {
-    /// the handle does not refer to an updatable image of this renderer
+    /// the handle does not refer to a live image of this renderer
     Unknown,
     /// the new data differs from the image in size, format or texture rectangle
     Mismatch,
     /// the region is empty or lies outside the image's texture rectangle
     OutOfBounds,
-    /// the stride or pixel slice is too small for the region
+    /// the geometry, stride or pixel slice is too small or inconsistent
     InvalidData,
+    /// the image cannot be updated, such as one too large for the device
+    Unsupported,
 }
 
 /// the fixed shape of an image that updates must keep
@@ -350,8 +375,7 @@ impl ImageLayout {
         if new.layout() != *self {
             return Err(ImageError::Mismatch);
         }
-        new.validate();
-        Ok(())
+        new.try_validate()
     }
 
     /// checks a sub-rectangle update given in source pixel coordinates
