@@ -32,6 +32,7 @@ web-sys = { version = "0.3", features = [
     "EventTarget",
     "FontFace",
     "FontFaceDescriptors",
+    "FocusOptions",
     "FontFaceSet",
     "HtmlCanvasElement",
     "HtmlElement",
@@ -51,6 +52,7 @@ web-sys = { version = "0.3", features = [
     "ResizeObserverSize",
     "VisibilityState",
     "WheelEvent",
+    "Text",
     "Window",
 ] }
 

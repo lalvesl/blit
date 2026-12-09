@@ -5,9 +5,10 @@ use wasm_bindgen::{JsCast, JsValue, prelude::*};
 use web_sys::{CanvasRenderingContext2d, FontFace, FontFaceDescriptors, HtmlCanvasElement};
 
 use crate::{
-    FontSource, TextBackend, WebConfig, WebContext, events,
+    Accessibility, FontSource, TextBackend, WebConfig, WebContext, events,
     host::{Host, Shared, request},
     ime::Ime,
+    mirror::Mirror,
     text::{CanvasText, Epoch},
 };
 
@@ -44,6 +45,7 @@ pub fn run(
         TextBackend::Custom(text) => text,
     };
     let ime = Ime::new(&canvas)?;
+    let mirror = Mirror::new(&canvas)?;
     let host: Shared = Rc::new(RefCell::new(Host::new(
         WebContext::new(text, config.renderer),
         Box::new(app),
@@ -51,12 +53,22 @@ pub fn run(
         window,
         surface,
         ime,
+        mirror,
         config.background,
     )));
     for font in config.fonts {
         register(font, &host, &epoch)?;
     }
     events::attach(&host);
+    match config.accessibility {
+        Accessibility::Off => {}
+        Accessibility::OnDemand => {
+            let mut guard = host.borrow_mut();
+            let guard = &mut *guard;
+            guard.mirror.offer(&guard.canvas, &host)?;
+        }
+        Accessibility::On => host.borrow_mut().set_accessibility(true),
+    }
     request(&host);
     Ok(())
 }

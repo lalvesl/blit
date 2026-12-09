@@ -9,14 +9,14 @@ use web_sys::{AddEventListenerOptions, Event, EventTarget, MouseEvent};
 
 use crate::{
     host::{Host, Shared, frame, request},
-    keys,
+    keys, mirror,
 };
 
 /// the logical distance of one wheel line, like the desktop loop
 const LINE: f32 = 40.0;
 
 /// runs `handler` for each `name` event on `target`, then asks for a frame
-fn listen<E: JsCast + 'static>(
+pub(crate) fn listen<E: JsCast + 'static>(
     target: &EventTarget,
     name: &str,
     host: &Shared,
@@ -97,6 +97,7 @@ pub fn attach(host: &Shared) {
     pointer(host, &canvas);
     wheel(host, &canvas);
     keyboard(host, &window);
+    mirror::attach(host);
     text(host, &textarea);
     listen::<web_sys::ClipboardEvent>(&document, "paste", host, |host, event| {
         if let Some(data) = event.clipboard_data()
@@ -294,6 +295,10 @@ fn keyboard(host: &Shared, window: &web_sys::Window) {
         listen::<web_sys::KeyboardEvent>(window, name, host, move |host, event| {
             // the input method owns these, its result arrives as a composition
             if event.is_composing() {
+                return;
+            }
+            // the mirror's elements handle their own keys and tab order, text edits included
+            if host.mirror.owns(event.target()) {
                 return;
             }
             // AltGr is control and alt on some platforms but only types a character

@@ -27,9 +27,21 @@
 //! # clipboard
 //!
 //! copying writes `navigator.clipboard`, pasting reads the `paste` event, so both need a user gesture
+//!
+//! # accessibility
+//!
+//! a canvas is opaque to screen readers. [`WebConfig::accessibility`] mirrors the semantic tree
+//! of the ui (`blit::Semantics`) as transparent dom elements laid over the canvas, with ARIA roles
+//! and states, and sends what assistive technology does to them back as `Input::Action`. browsers do
+//! not say whether a screen reader is attached, so pick [`Accessibility::OnDemand`], which offers a
+//! hidden button to enable it, or switch it with [`WebContext::set_accessibility`] from your own
+//! setting. text inputs become real `<input>` elements, a `PASSWORD` node an `<input type=password>`.
+//! with the mirror on, do not report [`WebContext::text_field`] for a widget, its mirror input
+//! takes the keyboard and input method itself
 
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
+mod access;
 mod context;
 mod keys;
 mod layout;
@@ -44,6 +56,8 @@ mod events;
 mod host;
 #[cfg(target_arch = "wasm32")]
 mod ime;
+#[cfg(target_arch = "wasm32")]
+mod mirror;
 #[cfg(target_arch = "wasm32")]
 mod text;
 
@@ -103,6 +117,7 @@ pub struct WebConfig {
     /// the color of the canvas before the ui paints
     pub background: Color,
     pub renderer: blit_cpu::RendererConfig,
+    pub accessibility: Accessibility,
 }
 
 impl Default for WebConfig {
@@ -112,6 +127,21 @@ impl Default for WebConfig {
             fonts: Vec::new(),
             background: Color::BLACK,
             renderer: blit_cpu::RendererConfig::default(),
+            accessibility: Accessibility::default(),
         }
     }
+}
+
+/// whether the page carries a dom mirror of the semantic tree for assistive technology
+///
+/// browsers give no reliable signal that a screen reader is attached, so the mirror is off unless
+/// the app asks. it costs a dom element per described node and some work each frame
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Accessibility {
+    #[default]
+    Off,
+    /// a visually hidden "Enable accessibility" button before the canvas turns the mirror on when
+    /// a screen reader user activates it, the way Flutter does
+    OnDemand,
+    On,
 }
