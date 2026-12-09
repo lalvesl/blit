@@ -150,7 +150,9 @@ dependencies = [
  "blit-wgpu",
  "blit-widget",
  "bytemuck",
+ "pollster",
  "wgpu",
+ "winit",
 ]
 
 [[package]]
