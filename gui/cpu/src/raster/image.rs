@@ -1,9 +1,9 @@
 use alloc::vec::Vec;
 
-use blit::{LogicalRect, Paint, PhysicalRect};
+use blit::{LogicalRect, Paint, PhysicalRect, Rect};
 use blit_gui::{
     damage::DamageTracker,
-    image::{Image, ImageData, ImageFormat, ImageHandle, ImageId, ImagePatch, ImageSampling, ImageTiling},
+    image::{Image, ImageData, ImageError, ImageFormat, ImageHandle, ImageId, ImagePatch, ImageSampling, ImageTiling},
 };
 
 use super::image_patch::{AlphaRows, Prepared};
@@ -20,7 +20,9 @@ where
     D: DamageTracker,
 {
     fn paint(&mut self, area: LogicalRect, request: &Image) {
-        self.record(area).push(request.clone(), draw_image::<B::Pixel>);
+        let mut request = request.clone();
+        request.generation = request.image.generation();
+        self.record(area).push(request, draw_image::<B::Pixel>);
     }
 }
 
@@ -49,7 +51,35 @@ pub struct StoredImage {
 impl StoredImage {
     pub fn new(id: ImageId, data: ImageData) -> Self {
         data.validate();
-        let handle = ImageHandle::new(id, data.size);
+        let mut image = Self {
+            handle: ImageHandle::new(id, data.size),
+            data,
+            alpha_rows: AlphaRows::default(),
+            has_opaque_spans: false,
+            opaque: false,
+        };
+        image.analyze();
+        image
+    }
+
+    /// replaces all pixels; the caller has checked the update
+    pub fn replace(&mut self, data: ImageData) {
+        self.data = data;
+        self.analyze();
+        self.handle.bump_generation();
+    }
+
+    /// replaces a region of the pixels
+    pub fn replace_region(&mut self, region: Rect<u32>, pixels: &[u8], stride_bytes: usize) -> Result<(), ImageError> {
+        self.data.write_region(region, pixels, stride_bytes)?;
+        self.analyze();
+        self.handle.bump_generation();
+        Ok(())
+    }
+
+    /// recomputes the alpha spans and opacity flags from the stored pixels
+    fn analyze(&mut self) {
+        let data = &self.data;
         let width = data.texture_rect.width as usize;
         let height = data.texture_rect.height as usize;
         let bytes = data.pixels.bytes();
@@ -128,13 +158,9 @@ impl StoredImage {
                 (AlphaRows(rows.into_boxed_slice()), false)
             }
         };
-        Self {
-            handle,
-            data,
-            alpha_rows,
-            has_opaque_spans,
-            opaque,
-        }
+        self.alpha_rows = alpha_rows;
+        self.has_opaque_spans = has_opaque_spans;
+        self.opaque = opaque;
     }
 
     pub fn coverage(&self, request: &Image, patch: ImagePatch) -> Coverage {

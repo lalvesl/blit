@@ -1,7 +1,10 @@
 //! image data, display options, and renderer resources
 
 use alloc::{boxed::Box, rc::Rc};
-use core::hash::{Hash, Hasher};
+use core::{
+    cell::Cell,
+    hash::{Hash, Hasher},
+};
 
 use blit::{Content, LogicalRect, Paint, PhysicalRect, Rect, Scale2, Size, Ui};
 
@@ -21,6 +24,8 @@ blit::builder! {
         nine_slice: Option<NineSlice> = None,
         horizontal_tiling: ImageTiling = ImageTiling::None,
         vertical_tiling: ImageTiling = ImageTiling::None,
+        #[doc = "pixel generation of the image when this request was recorded, set by renderers when painting"]
+        generation: u32 = 0,
     }
 }
 
@@ -201,6 +206,7 @@ impl Image {
 impl Hash for Image {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.image.id().hash(state);
+        self.generation.hash(state);
         (if self.opacity == 0.0 { 0 } else { self.opacity.to_bits() }).hash(state);
         core::mem::discriminant(&self.fit).hash(state);
         core::mem::discriminant(&self.sampling).hash(state);
@@ -231,7 +237,11 @@ impl From<&ImageHandle> for ImageHandle {
 impl ImageHandle {
     #[doc(hidden)]
     pub fn new(id: ImageId, size: Size<u32>) -> Self {
-        Self(Rc::new(ImageInner { id, size }))
+        Self(Rc::new(ImageInner {
+            id,
+            size,
+            generation: Cell::new(0),
+        }))
     }
 
     pub fn id(&self) -> ImageId {
@@ -240,6 +250,16 @@ impl ImageHandle {
 
     pub fn size(&self) -> Size<u32> {
         self.0.size
+    }
+
+    /// counts how many times the pixels were replaced through a renderer
+    pub fn generation(&self) -> u32 {
+        self.0.generation.get()
+    }
+
+    #[doc(hidden)]
+    pub fn bump_generation(&self) {
+        self.0.generation.set(self.0.generation.get().wrapping_add(1));
     }
 
     /// returns true when this is the only remaining handle to the image
@@ -300,6 +320,94 @@ impl ImageData {
             .and_then(|offset| offset.checked_add(row_bytes))
             .expect("image data is too large");
         assert!(len <= self.pixels.bytes().len());
+    }
+}
+
+/// reason an image update was rejected
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageError {
+    /// the handle does not refer to an updatable image of this renderer
+    Unknown,
+    /// the new data differs from the image in size, format or texture rectangle
+    Mismatch,
+    /// the region is empty or lies outside the image's texture rectangle
+    OutOfBounds,
+    /// the stride or pixel slice is too small for the region
+    InvalidData,
+}
+
+/// the fixed shape of an image that updates must keep
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ImageLayout {
+    pub size: Size<u32>,
+    pub texture_rect: Rect<u32>,
+    pub format: ImageFormat,
+}
+
+impl ImageLayout {
+    /// checks that `new` can replace the pixels of an image with this layout
+    pub fn check_update(&self, new: &ImageData) -> Result<(), ImageError> {
+        if new.layout() != *self {
+            return Err(ImageError::Mismatch);
+        }
+        new.validate();
+        Ok(())
+    }
+
+    /// checks a sub-rectangle update given in source pixel coordinates
+    ///
+    /// the region must lie inside the texture rectangle
+    pub fn check_region(&self, region: Rect<u32>, pixels: &[u8], stride_bytes: usize) -> Result<(), ImageError> {
+        let texture = self.texture_rect;
+        let inside = |start: u32, length: u32, origin: u32, extent: u32| {
+            start >= origin && start.checked_add(length).is_some_and(|end| end <= origin + extent)
+        };
+        if region.width == 0
+            || region.height == 0
+            || !inside(region.x, region.width, texture.x, texture.width)
+            || !inside(region.y, region.height, texture.y, texture.height)
+        {
+            return Err(ImageError::OutOfBounds);
+        }
+        let row_bytes = region.width as usize * self.format.bytes_per_pixel();
+        let length = (region.height as usize - 1)
+            .checked_mul(stride_bytes)
+            .and_then(|offset| offset.checked_add(row_bytes));
+        if stride_bytes < row_bytes || length.is_none_or(|length| length > pixels.len()) {
+            return Err(ImageError::InvalidData);
+        }
+        Ok(())
+    }
+}
+
+impl ImageData {
+    pub fn layout(&self) -> ImageLayout {
+        ImageLayout {
+            size: self.size,
+            texture_rect: self.texture_rect,
+            format: self.format,
+        }
+    }
+
+    /// copies a region into the stored pixels, copying static pixels to owned storage first
+    pub fn write_region(&mut self, region: Rect<u32>, pixels: &[u8], stride_bytes: usize) -> Result<(), ImageError> {
+        self.layout().check_region(region, pixels, stride_bytes)?;
+        if let ImagePixels::Static(bytes) = self.pixels {
+            self.pixels = ImagePixels::Owned(bytes.into());
+        }
+        let ImagePixels::Owned(bytes) = &mut self.pixels else {
+            unreachable!();
+        };
+        let bytes_per_pixel = self.format.bytes_per_pixel();
+        let row_bytes = region.width as usize * bytes_per_pixel;
+        let x = (region.x - self.texture_rect.x) as usize;
+        let y = (region.y - self.texture_rect.y) as usize;
+        let mut offset = y * self.stride_bytes + x * bytes_per_pixel;
+        for row in pixels.chunks(stride_bytes).take(region.height as usize) {
+            bytes[offset..offset + row_bytes].copy_from_slice(&row[..row_bytes]);
+            offset += self.stride_bytes;
+        }
+        Ok(())
     }
 }
 
@@ -385,6 +493,7 @@ pub type ImageId = u64;
 struct ImageInner {
     id: ImageId,
     size: Size<u32>,
+    generation: Cell<u32>,
 }
 
 /// source and destination geometry for one image patch

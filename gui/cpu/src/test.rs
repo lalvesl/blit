@@ -4,12 +4,12 @@ use core::{
     ops::Range,
 };
 
-use blit::{HasFrameStore, LogicalRect, Paint, PhysicalRect, Scale2};
+use blit::{HasFrameStore, LogicalRect, Paint, PhysicalRect, Rect, Scale2};
 use blit_gui::{
     clear::Clear,
     color::Color,
     display_list::Compare,
-    image::{Image, ImageData, ImageFit, ImageFormat, ImagePixels},
+    image::{Image, ImageData, ImageError, ImageFit, ImageFormat, ImagePixels},
     mesh::{Mesh, MeshVertex},
     path::{Cap, FillRule, PathBuilder, Stroke},
     rectangle::Rectangle,
@@ -2210,4 +2210,158 @@ fn paths_continue_after_close_across_redraws() {
     }
     check::<Direct>();
     check::<Scanline>();
+}
+
+#[test]
+fn updating_an_image_damages_exactly_its_patches() {
+    fn check<D: DamageTracker>(damage: impl Fn() -> D) {
+        const WIDTH: usize = 16;
+        let mut renderer = new_renderer(
+            TrackingBuffer {
+                pixels: vec![Xrgb8888::default(); WIDTH * WIDTH],
+                lines: Vec::new(),
+                ranges: Vec::new(),
+                width: WIDTH,
+                height: WIDTH,
+            },
+            renderer_config(),
+        )
+        .strategy(Scanline::default())
+        .damage_tracker(damage());
+        let first = [255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255];
+        let image = renderer.create_image(ImageData::new(
+            ImagePixels::Owned(first.into()),
+            ImageFormat::Rgba8,
+            2,
+            2,
+        ));
+        let other = renderer.create_image(ImageData::new(
+            ImagePixels::Static(&[0, 0, 255, 255]),
+            ImageFormat::Rgba8,
+            1,
+            1,
+        ));
+        let id = image.id();
+        let patches = [
+            LogicalRect::new(0.0, 0.0, 4.0, 4.0),
+            LogicalRect::new(10.0, 6.0, 3.0, 5.0),
+        ];
+        let other_area = LogicalRect::new(0.0, 8.0, 4.0, 4.0);
+        let frame = |renderer: &mut Renderer<TrackingBuffer, Scanline, D>| {
+            renderer.reset_frame();
+            renderer.buffer_mut().lines.clear();
+            renderer.buffer_mut().ranges.clear();
+            renderer.paint(LogicalRect::new(0.0, 0.0, 16.0, 16.0), &Clear);
+            for area in patches {
+                renderer.paint(area, &Image::new(&image));
+            }
+            renderer.paint(other_area, &Image::new(&other));
+            renderer.render(1);
+            let buffer = renderer.buffer();
+            let mut written = vec![false; WIDTH * WIDTH];
+            for (line, range) in buffer.lines.iter().zip(&buffer.ranges) {
+                for x in range.clone() {
+                    written[line * WIDTH + x] = true;
+                }
+            }
+            written
+        };
+
+        assert!(frame(&mut renderer).iter().all(|written| *written));
+        assert!(frame(&mut renderer).iter().all(|written| !*written));
+
+        let green = [0, 255, 0, 255].repeat(4);
+        renderer
+            .update_image(
+                &image,
+                ImageData::new(ImagePixels::Owned(green.into()), ImageFormat::Rgba8, 2, 2),
+            )
+            .unwrap();
+        assert_eq!(image.id(), id);
+        assert_eq!(image.generation(), 1);
+        let written = frame(&mut renderer);
+        for y in 0..WIDTH {
+            for x in 0..WIDTH {
+                let inside = patches.iter().any(|area| {
+                    let area = area.to_physical(SCALE);
+                    (area.x..area.x + area.width).contains(&(x as i32))
+                        && (area.y..area.y + area.height).contains(&(y as i32))
+                });
+                assert_eq!(written[y * WIDTH + x], inside, "pixel {x},{y}");
+                if inside {
+                    assert_eq!(renderer.buffer().pixels[y * WIDTH + x].raw(), 0x0000_ff00);
+                }
+            }
+        }
+        assert!(frame(&mut renderer).iter().all(|written| !*written));
+
+        renderer
+            .update_image_region(
+                &image,
+                Rect {
+                    x: 1,
+                    y: 1,
+                    width: 1,
+                    height: 1,
+                },
+                &[0, 0, 255, 255],
+                4,
+            )
+            .unwrap();
+        assert_eq!(image.generation(), 2);
+        assert!(frame(&mut renderer).iter().any(|written| *written));
+        assert_eq!(renderer.buffer().pixels[3 * WIDTH + 3].raw(), 0x0000_00ff);
+        assert_eq!(renderer.buffer().pixels[WIDTH + 1].raw(), 0x0000_ff00);
+        assert!(frame(&mut renderer).iter().all(|written| !*written));
+    }
+    check(|| TileDamage::new(1));
+    check(blit_gui::damage::command::CommandDiff::default);
+}
+
+#[test]
+fn image_updates_reject_invalid_data_and_copy_static_pixels() {
+    static PIXELS: [u8; 8] = [255, 0, 0, 255, 0, 255, 0, 255];
+    let mut renderer = new_renderer(VecBuffer::<Xrgb8888>::new(2, 1), renderer_config());
+    let image = renderer.create_image(ImageData::new(ImagePixels::Static(&PIXELS), ImageFormat::Rgba8, 2, 1));
+    let other = renderer.create_image(ImageData::new(ImagePixels::Static(&PIXELS), ImageFormat::Rgba8, 2, 1));
+    let region = |x, width| Rect {
+        x,
+        y: 0,
+        width,
+        height: 1,
+    };
+
+    let wrong_size = ImageData::new(ImagePixels::Static(&PIXELS[..4]), ImageFormat::Rgba8, 1, 1);
+    assert_eq!(renderer.update_image(&image, wrong_size), Err(ImageError::Mismatch));
+    let wrong_format = ImageData::new(ImagePixels::Static(&PIXELS[..6]), ImageFormat::Rgb8, 2, 1);
+    assert_eq!(renderer.update_image(&image, wrong_format), Err(ImageError::Mismatch));
+    assert_eq!(
+        renderer.update_image_region(&image, region(1, 2), &PIXELS, 8),
+        Err(ImageError::OutOfBounds)
+    );
+    assert_eq!(
+        renderer.update_image_region(&image, region(0, 0), &PIXELS, 8),
+        Err(ImageError::OutOfBounds)
+    );
+    assert_eq!(
+        renderer.update_image_region(&image, region(0, 2), &PIXELS[..4], 8),
+        Err(ImageError::InvalidData)
+    );
+    assert_eq!(
+        renderer.update_image_region(&image, region(0, 2), &PIXELS, 4),
+        Err(ImageError::InvalidData)
+    );
+    assert_eq!(image.generation(), 0);
+
+    renderer
+        .update_image_region(&image, region(1, 1), &[0, 0, 255, 255], 4)
+        .unwrap();
+    assert_eq!(image.generation(), 1);
+    assert_eq!(other.generation(), 0);
+    let stored = renderer.context.images.get(image.id().into()).unwrap();
+    assert!(matches!(stored.data.pixels, ImagePixels::Owned(_)));
+    assert_eq!(stored.data.pixels.bytes(), [255, 0, 0, 255, 0, 0, 255, 255]);
+    assert_eq!(PIXELS, [255, 0, 0, 255, 0, 255, 0, 255]);
+    let stored = renderer.context.images.get(other.id().into()).unwrap();
+    assert!(matches!(stored.data.pixels, ImagePixels::Static(_)));
 }
