@@ -72,7 +72,7 @@ impl<'label, T: Scalar> Popover<'_, 'label, T> {
         };
         if self.open_on_hover && press.hovered {
             state.open = true;
-        } else if !self.open_on_hover && press.activated {
+        } else if press.activated && (!self.open_on_hover || press.focus_visible) {
             state.open = !state.open;
         } else {
             match action {

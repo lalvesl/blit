@@ -3,13 +3,13 @@
 use std::time::Duration;
 
 use blit::{
-    Axis, Constraints, FrameInfo, Role, Scope, Semantics, Size, Tree, Ui,
+    Axis, Constraints, FocusGroup, FrameInfo, Role, Scope, Semantics, Size, Tree, Ui,
     input::{Input, Key, KeyInput, Modifiers},
 };
 use blit_widget::{
     interact,
     layout::flex,
-    popover::{Popover, PopoverState},
+    popover::{Popover, PopoverClose, PopoverState},
     split::{Split, SplitState},
 };
 
@@ -199,4 +199,92 @@ fn a_dialog_traps_tab() {
         seen.trigger && seen.item.is_none(),
         "closing restores focus to the trigger"
     );
+}
+
+/// a page like the demos' header: options in one group, a hover popover of actions and a split
+#[test]
+fn a_page_of_groups_popovers_and_splits_works_without_a_pointer() {
+    #[derive(Default)]
+    struct Page {
+        choice: usize,
+        resets: u32,
+        divider: f32,
+        focused: Option<&'static str>,
+    }
+
+    let mut keyboard = Keyboard::new();
+    let (mut popover, mut split) = (PopoverState::new().open(false), SplitState::<f32>::new());
+    let mut page = Page::default();
+    let mut build = |ui: Ui<'_, TestContext>| {
+        let mut root = ui.layout(flex::column::<f32>());
+        let mut options = root.child().key(Scope::ROOT, 1u32).layout(flex::row::<f32>());
+        options.focus_group(FocusGroup::Both);
+        for index in 0..3 {
+            let press = control(
+                options.child().key(Scope::ROOT, 100 + index as u32).ui(),
+                Role::RadioButton,
+            );
+            if press.clicked {
+                page.choice = index;
+            }
+            if press.focused {
+                page.focused = Some("option");
+            }
+        }
+        drop(options);
+        Popover::new(&mut popover)
+            .open_on_hover(true)
+            .close(PopoverClose::Exit)
+            .width(60.0)
+            .height(30.0)
+            .begin(root.child().key(Scope::ROOT, 2u32).ui())
+            .trigger(|mut ui, press, _| {
+                if press.focused {
+                    page.focused = Some("settings");
+                }
+                ui.constrain(Constraints::tight(Size::new(20.0, 10.0)));
+            })
+            .content(|ui| {
+                let mut column = ui.layout(flex::column::<f32>());
+                if control(column.child().key(Scope::ROOT, 20u32).ui(), Role::MenuItem).clicked {
+                    page.resets += 1;
+                }
+            });
+        let mut pane = root.child().key(Scope::ROOT, 3u32).ui();
+        pane.constrain(Constraints::tight(Size::new(150.0, 20.0)));
+        Split::new(&mut split)
+            .divider_extent(4.0)
+            .step(10.0)
+            .begin(pane)
+            .first(|ui| page.divider = ui.area().map_or(0.0, |area| area.width))
+            .divider(|mut ui, _| {
+                ui.constrain(Constraints::tight(Size::new(4.0, 20.0)));
+            })
+            .second(|_| ());
+        (
+            page.choice,
+            page.resets,
+            page.divider,
+            page.focused.take(),
+            popover.open,
+        )
+    };
+    keyboard.frame(Input::None, &mut build);
+    keyboard.frame(Input::None, &mut build);
+    let mut key = |key| keyboard.press(key, false, &mut build);
+    // the options are one Tab stop, and arrows choose within them
+    assert_eq!(key(Key::Tab).3, Some("option"));
+    key(Key::ArrowRight);
+    assert_eq!(key(Key::Enter).0, 1);
+    // Tab skips the other two options and reaches the popover, which a key opens
+    assert_eq!(key(Key::Tab).3, Some("settings"));
+    assert!(key(Key::Enter).4);
+    // the content follows the trigger in tab order
+    key(Key::Tab);
+    assert_eq!(key(Key::Enter).1, 1);
+    assert!(!key(Key::Escape).4, "Escape closes it");
+    let before = key(Key::Tab).2;
+    key(Key::Tab);
+    key(Key::Tab);
+    assert_eq!(key(Key::ArrowRight).2, before + 10.0);
 }
