@@ -4,7 +4,7 @@ use std::{
 };
 
 use blit::{
-    FrameInfo, LogicalPoint, Size, Tree,
+    ColorScheme, FrameInfo, LogicalPoint, Preferences, Size, Tree,
     input::{Input, Key, KeyInput, Modifiers, MouseButton, ScrollPhase},
 };
 use blit_executor::LocalExecutor;
@@ -16,7 +16,7 @@ use winit::{
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy as WinitEventLoopProxy},
     keyboard::{Key as WindowKey, NamedKey},
     platform::pump_events::{EventLoopExtPumpEvents, PumpStatus},
-    window::{Window, WindowAttributes, WindowId},
+    window::{Theme, Window, WindowAttributes, WindowId},
 };
 
 use crate::{Application, EventLoopProxy, GraphicsBackend, GraphicsError, RunError, TaskScope};
@@ -107,6 +107,7 @@ impl<A: Application> Session<A> {
                         error: None,
                     };
                     runner.resize(size)?;
+                    runner.update_preferences();
                     Ok(runner)
                 };
                 match setup() {
@@ -220,6 +221,22 @@ impl<A: Application> Runner<A> {
     fn fail(&mut self, event_loop: &ActiveEventLoop, error: impl Into<RunError>) {
         self.error = Some(error.into());
         event_loop.exit();
+    }
+
+    /// sends the app's preferences, built from what the system reports, with the next frame
+    fn update_preferences(&mut self) {
+        let system = Preferences {
+            color_scheme: match self.window.theme() {
+                Some(Theme::Light) => ColorScheme::Light,
+                Some(Theme::Dark) => ColorScheme::Dark,
+                None => ColorScheme::NoPreference,
+            },
+            ..Preferences::default()
+        };
+        let preferences = self.app.preferences(system);
+        self.inputs.push(Input::Preferences(preferences));
+        self.tree.request_frame();
+        self.window.request_redraw();
     }
 
     fn push_text(&mut self, text: &str) {
@@ -415,6 +432,7 @@ impl<A: Application> ApplicationHandler<Event<A::Input>> for Runner<A> {
                 self.render_deferred = true;
                 self.cancel_inputs();
             }
+            WindowEvent::ThemeChanged(_) => self.update_preferences(),
             WindowEvent::RedrawRequested => self.redraw(event_loop),
             WindowEvent::ModifiersChanged(state) => {
                 let state = state.state();
