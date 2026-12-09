@@ -2,10 +2,10 @@
 
 |                |                                          |
 | -------------- | ---------------------------------------- |
-| **Status**     | IMPLEMENTED                                |
-| **Area**       | `gui`, `web`, `desktop` |
+| **Status**     | IMPLEMENTED                              |
+| **Area**       | `gui`, `web`, `desktop`                  |
 | **Branch**     | `feat/video` (base `feat/image-mutable`) |
-| **Depends on** | 0002, 0004 |
+| **Depends on** | 0002, 0004                               |
 | **Created**    | 2026-12-08                               |
 
 ## Summary
@@ -80,18 +80,18 @@ Playback controls are ordinary widgets calling methods on `VideoHandle`
   features and run for 10 seconds on this machine without a crash, but not inspected visually.
 - **Web, Overlay.** `WebContext::create_video(HtmlVideoElement, Size<u32>)` registers an element the page
   already configured (`src`, `srcObject`, ...); the size is the frame size and natural size. After painting
-  each frame the host sets the element's CSS: `position: fixed` at the widget's area (canvas rect plus
-  logical-to-css scale), `object-fit` from the fit, `pointer-events: none` so blit keeps the input, and a
+  each frame the host sets the element's CSS: `position: absolute` (inside a positioned parent of the canvas, so it scrolls with it) or `fixed` (otherwise) at the
+  widget's area (content box of the canvas plus logical-to-css scale), `object-fit` from the fit, `pointer-events: none` so blit keeps the input, and a
   `clip-path: inset(... round ...)` for the intersection of all clips in force at paint time. The host tracks
-  that stack itself (`web/src/video.rs`, unit tested), the rounded corners are those of the clip that is the
-  visible edge, otherwise square. Elements of widgets that were not painted are hidden with `visibility`, and
-  an element whose handle was dropped is removed from the page. The element sits in the canvas' parent, so a
-  page that scrolls under a fixed canvas is not followed until the next frame.
+  that stack itself (`web/src/video.rs`, unit tested), a corner is rounded by the clips whose own corner is the visible one (both edges coincide), the
+  largest radius wins, otherwise it is square. Elements of widgets that were not painted are hidden with `visibility`, and
+  an element whose handle was dropped is paused, emptied of its source and listeners and removed from the page.
+  CSS transforms on the canvas or its ancestors are not followed.
 - **Web, Composited.** For a video painted in Composited mode the host arms `requestVideoFrameCallback`
   (`requestAnimationFrame` where it is missing), draws the element into an `OffscreenCanvas` of the frame
-  size (`willReadFrequently`), reads it with `getImageData` and calls `update_image`, then wakes the frame
+  size (`willReadFrequently`), reads it with `getImageData` into a reused buffer (straight alpha, `Rgba8`) and calls `update_image_region`, then wakes the frame
   loop. It rearms until a frame paints the video in another mode or not at all, and copies once when it
-  starts, since a paused video presents no new frame. Frames are scaled to the declared size.
+  starts, since a paused video presents no new frame. Frames are stretched to the declared size, which cannot follow `videoWidth`/`videoHeight` because an image cannot be resized, so the size should have the video's aspect ratio. Where `requestVideoFrameCallback` is missing a frame is copied only when `currentTime` moved.
 - **Controls.** Forwarded to the element when their revision changes: play (a rejected promise is ignored),
   pause, seek, muted, volume, loop. Position and duration are read back every frame, and `loadedmetadata`,
   `durationchange`, `timeupdate`, `play`, `pause`, `ended`, `seeked`, `volumechange` and `error` wake the frame
@@ -106,15 +106,15 @@ Playback controls are ordinary widgets calling methods on `VideoHandle`
 
   | composited frame | per frame | share of one core at 30 fps |
   | ---------------- | --------- | --------------------------- |
-  | 854 x 480        | 6.3 ms    | 19 %                        |
-  | 1920 x 1080      | 23 ms     | 69 %                        |
+  | 854 x 480        | 6.5 ms    | 19 %                        |
+  | 1920 x 1080      | 21.5 ms   | 65 %                        |
 
-  The full blit frame (build, CPU render, upload; about 55 per second) cost about 2 ms each in both runs. At
+  The full blit frame (build, CPU render, upload; 49 to 59 per second) cost 2.5 to 3 ms each. Figures were re-measured after the buffer reuse change (first run: 6.3 ms and 23 ms). At
   60 fps the copy cost doubles, and 1080p composited is not viable on this software path. With GPU canvases
   `getImageData` stalls on a readback, so a real device can differ in either direction. The Overlay costs blit
   nothing per frame.
 
-## Remaining
+## Open questions / future work
 
 - Open question unanswered: a transparent second canvas above the video for controls over an Overlay video.
 - wgpu on the web with `importExternalTexture` does not exist yet, and `desktop` has no overlay.
