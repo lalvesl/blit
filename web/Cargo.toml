@@ -1,0 +1,65 @@
+[package]
+name = "blit-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "browser backend for blit"
+
+[dependencies]
+blit.workspace = true
+blit-cpu = { path = "../gui/cpu", version = "0.1.0", features = ["std"] }
+blit-gui.workspace = true
+blit-widget.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"
+# std::time panics on wasm32-unknown-unknown
+web-time = "1"
+# the cli must match this version exactly
+wasm-bindgen = "=0.2.130"
+web-sys = { version = "0.3", features = [
+    "AddEventListenerOptions",
+    "CanvasRenderingContext2d",
+    "ClipboardEvent",
+    "CompositionEvent",
+    "CssStyleDeclaration",
+    "DataTransfer",
+    "Document",
+    "DomRect",
+    "Element",
+    "Event",
+    "EventTarget",
+    "FontFace",
+    "FontFaceDescriptors",
+    "FontFaceSet",
+    "HtmlCanvasElement",
+    "HtmlElement",
+    "HtmlTextAreaElement",
+    "ImageData",
+    "InputEvent",
+    "KeyboardEvent",
+    "MediaQueryList",
+    "MouseEvent",
+    "Navigator",
+    "Node",
+    "PointerEvent",
+    "ResizeObserver",
+    "ResizeObserverBoxOptions",
+    "ResizeObserverEntry",
+    "ResizeObserverOptions",
+    "ResizeObserverSize",
+    "VisibilityState",
+    "WheelEvent",
+    "Window",
+] }
+
+[dev-dependencies]
+blit-gui-widget.workspace = true
+
+[[example]]
+name = "hello"
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true
