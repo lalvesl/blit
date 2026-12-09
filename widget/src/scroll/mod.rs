@@ -9,8 +9,8 @@ mod list;
 use core::time::Duration;
 
 use blit::{
-    Animation, AnimationOptions, Axis, Id, Layout, LayoutCx, NodeId, Point, Scalar, Scope, Ui,
-    internal::animator::Animator,
+    Actions, Animation, AnimationOptions, Axis, Id, Layout, LayoutCx, NodeId, Number, Point, Role, Scalar, Scope,
+    SemanticState, Semantics, Ui, Value, internal::animator::Animator,
 };
 
 use crate::{Context, interact};
@@ -290,7 +290,15 @@ fn update<C: Context>(
             ScrollbarInput::Idle => {}
         }
     } else {
-        let delta = content_motion(&mut state.inertia, ui, axis, scroll_speed, inertia_friction, motion);
+        let delta = content_motion(
+            &mut state.inertia,
+            ui,
+            axis,
+            scroll_speed,
+            inertia_friction,
+            state.viewport_extent.to_f32(),
+            motion,
+        );
         move_by(state, delta);
     }
     (thumb_active, viewport_known)
@@ -388,6 +396,7 @@ fn content_input<C: Context>(ui: &mut Ui<'_, C>, axis: Axis) -> interact::scroll
         released: pan.released,
         delta: Point::new(-pan.delta.x.to_f32(), -pan.delta.y.to_f32()),
         continuous: true,
+        pages: Point::ZERO,
     }
 }
 
@@ -397,6 +406,7 @@ fn content_motion<C: Context>(
     axis: Axis,
     scroll_speed: f32,
     inertia_friction: f32,
+    viewport_extent: f32,
     motion: interact::scroll::Response,
 ) -> f32 {
     let now = ui.time();
@@ -409,12 +419,17 @@ fn content_motion<C: Context>(
         state.sample_time = Some(now);
         return 0.0;
     }
-    let moving = motion.active || motion.deactivated || motion.delta != Point::ZERO;
+    let moving = motion.active || motion.deactivated || motion.delta != Point::ZERO || motion.pages != Point::ZERO;
     let delta = match axis {
         Axis::Horizontal => motion.delta.x,
         Axis::Vertical => motion.delta.y,
     };
     let mut direct_delta = delta * scroll_speed;
+    direct_delta += viewport_extent
+        * match axis {
+            Axis::Horizontal => motion.pages.x,
+            Axis::Vertical => motion.pages.y,
+        };
     if motion.continuous {
         if motion.activated || motion.deactivated && !motion.released {
             state.velocity = 0.0;
@@ -512,6 +527,30 @@ fn animate<C: Context>(
     }
 }
 
+/// describes a scrolling node, advertising the directions it can still move
+fn semantics(role: Role, axis: Axis, before: bool, after: bool, value: Option<Number>) -> Semantics<'static> {
+    let (orientation, before_action, after_action) = match axis {
+        Axis::Horizontal => (SemanticState::HORIZONTAL, Actions::SCROLL_LEFT, Actions::SCROLL_RIGHT),
+        Axis::Vertical => (SemanticState::VERTICAL, Actions::SCROLL_UP, Actions::SCROLL_DOWN),
+    };
+    let mut actions = if value.is_some() {
+        Actions::SET_VALUE
+    } else {
+        Actions::NONE
+    };
+    if before {
+        actions |= before_action;
+    }
+    if after {
+        actions |= after_action;
+    }
+    let semantics = Semantics::new(role).state(orientation).actions(actions);
+    match value {
+        Some(number) => semantics.value(Value::Number(number)),
+        None => semantics,
+    }
+}
+
 fn move_by<T: Scalar>(state: &mut ScrollState<T>, amount: f32) {
     let maximum = state.maximum_offset();
     let whole = state.inertia.pixel_delta(amount);
@@ -565,6 +604,7 @@ mod tests {
                         Axis::Vertical,
                         1.0,
                         2.5,
+                        200.0,
                         interact::scroll::Response {
                             continuous: true,
                             released: true,

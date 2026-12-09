@@ -192,6 +192,17 @@ impl<'a, T: Scalar> InteractCx<'a, T> {
         }
     }
 
+    /// the request assistive technology made of this widget, if any
+    ///
+    /// only a node that advertises the action in its [`Semantics::actions`] is expected to handle it.
+    /// a response must be `Copy`, so read a payload such as [`Action::SetText`] with [`crate::Ui::action`]
+    pub fn action(&self) -> Option<&'a Action> {
+        match self.input {
+            Input::Action { node, action } if *node == self.id && self.node != UNRESOLVED => Some(action),
+            _ => None,
+        }
+    }
+
     /// this frame's input regardless of focus or claims
     pub fn input(&self) -> &'a Input<T> {
         self.input
@@ -533,7 +544,7 @@ impl<T: Scalar> InteractionState<T> {
                     });
                 }
             }
-            Input::None | Input::Text(_) | Input::Key(_) => {}
+            Input::None | Input::Text(_) | Input::Key(_) | Input::Action { .. } => {}
         }
         let hover = self
             .mouse_position

@@ -1,4 +1,6 @@
-use blit::{Axis, Container, LayoutCx, Scalar, Scope, Ui};
+use blit::{
+    Action, Actions, Axis, Container, LayoutCx, Number, Role, Scalar, Scope, SemanticState, Semantics, Ui, Value,
+};
 
 use crate::{Context, interact};
 
@@ -9,6 +11,8 @@ blit::builder! {
         divider_extent: T = T::from_f32(1.0),
         minimum_first: T = T::ZERO,
         minimum_second: T = T::ZERO,
+        /// how far assistive technology moves the divider each time it asks to increment or decrement it
+        step: T = T::from_f32(10.0),
     }
 }
 
@@ -39,9 +43,10 @@ impl<T: Scalar> Split<'_, T> {
         let axis = self.axis;
         let scope = ui.scope();
         let divider_id = ui.resolve(scope, DIVIDER);
-        let (press, drag) = {
+        let (press, drag, action) = {
             let mut part = ui.node(divider_id);
-            (part.interact(interact::press()), part.interact(interact::drag()))
+            let (press, drag) = (part.interact(interact::press()), part.interact(interact::drag()));
+            (press, drag, part.action().cloned())
         };
         let first_id = ui.resolve(scope, FIRST);
         let measured = ui.node(first_id).area().map(|area| axis.extent(area.size()));
@@ -49,10 +54,27 @@ impl<T: Scalar> Split<'_, T> {
             Axis::Horizontal => drag.delta.x,
             Axis::Vertical => drag.delta.y,
         };
+        let delta = match action {
+            Some(Action::Increment) => delta + self.step,
+            Some(Action::Decrement) => delta - self.step,
+            _ => delta,
+        };
+        if let Some(Action::SetNumber(first)) = action {
+            state.extent = Some(T::from_f32(first as f32).max(T::ZERO));
+        }
         if delta != T::ZERO {
             let base = measured.or(state.extent).unwrap_or(T::ZERO);
             state.extent = Some((base + delta).max(T::ZERO));
         }
+        let value = ui.area().zip(measured).map(|(area, first)| {
+            let divider = self.divider_extent.max(T::ZERO);
+            let last = (axis.extent(area.size()) - divider - self.minimum_second.max(T::ZERO)).max(self.minimum_first);
+            Number::new(
+                f64::from(first.to_f32()),
+                f64::from(self.minimum_first.to_f32()),
+                f64::from(last.to_f32()),
+            )
+        });
         let panes = ui.layout(Layout {
             axis,
             divider_extent: self.divider_extent,
@@ -68,6 +90,7 @@ impl<T: Scalar> Split<'_, T> {
                 hovered: press.hovered,
                 active: press.active || drag.active,
             },
+            value,
         })
     }
 }
@@ -87,12 +110,24 @@ pub struct SplitSeparator<'a, C: Context> {
     panes: Container<'a, C, Layout<C::Scalar>>,
     scope: Scope,
     divider: SplitDivider,
+    value: Option<Number>,
 }
 
 impl<'a, C: Context> SplitSeparator<'a, C> {
     pub fn divider(mut self, divider: impl FnOnce(Ui<'_, C>, SplitDivider)) -> SplitSecond<'a, C> {
         let state = self.divider;
-        divider(self.panes.child().key(self.scope, DIVIDER).ui(), state);
+        let mut ui = self.panes.child().key(self.scope, DIVIDER).ui();
+        let mut semantics = Semantics::new(Role::Splitter)
+            .state(match state.axis {
+                Axis::Horizontal => SemanticState::VERTICAL,
+                Axis::Vertical => SemanticState::HORIZONTAL,
+            })
+            .actions(Actions::INCREMENT | Actions::DECREMENT | Actions::SET_VALUE);
+        if let Some(number) = self.value {
+            semantics = semantics.value(Value::Number(number));
+        }
+        ui.semantics(semantics);
+        divider(ui, state);
         SplitSecond { panes: self.panes }
     }
 }

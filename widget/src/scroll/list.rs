@@ -2,8 +2,8 @@ use alloc::vec::Vec;
 use core::ops::Range;
 
 use blit::{
-    Animation, AnimationOptions, Axis, Constraints, Container, Id, Key, Layout, LayoutCx, Point, Rect, Scalar, Scope,
-    Size, Ui, internal::animator::Animator,
+    Animation, AnimationOptions, Axis, Constraints, Container, Id, Key, Layout, LayoutCx, Point, Rect, Role, Scalar,
+    Scope, Size, Ui, internal::animator::Animator,
 };
 
 use super::{Scrollbar, ScrollbarInput, THUMB, TRACK, ThumbProgress, content_input, content_motion, scrollbar_input};
@@ -63,6 +63,7 @@ impl<'state, T: Scalar> ScrollList<'state, T> {
                 axis,
                 scroll_speed,
                 inertia_friction,
+                extent.to_f32(),
                 motion,
             ),
             Some(_) => 0.0,
@@ -163,6 +164,13 @@ impl<'state, T: Scalar> ScrollList<'state, T> {
         let width = (cross.extent(size) - gutter).max(T::ZERO);
         cross.set_extent(&mut bounds.min, width);
         cross.set_extent(&mut bounds.max, width);
+        ui.semantics(super::semantics(
+            Role::List,
+            axis,
+            state.first > 0 || state.within > T::ZERO,
+            count.is_none_or(|count| state.visible.end < count),
+            None,
+        ));
         ui.clip();
         let content = ui.layout(VirtualLayout {
             axis,

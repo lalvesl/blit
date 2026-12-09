@@ -1,6 +1,6 @@
-use blit::{ContactSource, Context, InteractCx, Phase, input::MouseButton};
+use blit::{Action, ContactSource, Context, InteractCx, Phase, input::MouseButton};
 
-/// takes focus when pressed or tapped, returning whether this widget is focused
+/// takes focus when pressed, tapped or asked to by assistive technology, returning whether this widget is focused
 #[derive(Clone, Copy, Debug)]
 pub struct Interact;
 
@@ -16,7 +16,8 @@ impl<C: Context> blit::Interact<C> for Interact {
                     ContactSource::Touch(_) => contact.phase == Phase::Ended,
                     ContactSource::Mouse(_) => false,
                 }
-        }) {
+        }) || matches!(cx.action(), Some(Action::Focus | Action::Click))
+        {
             cx.focus();
         }
         cx.focused()
