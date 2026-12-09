@@ -3,13 +3,13 @@
 //! blit does not decode video: a real player would call `update_image` with every decoded frame
 //! in the same way
 
+use std::time::Duration;
+
+use blit::Sides;
 #[cfg(not(feature = "wgpu"))]
 use blit_desktop::cpu;
 #[cfg(feature = "wgpu")]
 use blit_desktop::wgpu;
-use std::time::Duration;
-
-use blit::Sides;
 use blit_desktop::{
     Application, GraphicsBackend,
     winit::{dpi::LogicalSize, window::WindowAttributes},
