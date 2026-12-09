@@ -75,21 +75,25 @@ None.
 - **Static pixels** are updatable. `update_image` takes the new `ImageData` as is.
   `update_image_region` copies a `Static` buffer to owned storage on the first
   write (CPU only; wgpu keeps no CPU copy).
-- **Errors** are `ImageError`: `Unknown` (no such live image, or the shared empty
+- **Errors** are `ImageError`: `Unknown` (no such live image), `Unsupported` (the shared empty
   texture used for images larger than the device limit), `Mismatch` (size, format
-  or texture rectangle differ), `OutOfBounds`, `InvalidData` (stride or slice too
-  small). `ImageLayout` in `blit-gui` holds the shared checks.
+  or texture rectangle differ), `OutOfBounds`, `InvalidData` (geometry, stride or slice too
+  small; full updates use `ImageData::try_validate` and never panic). `ImageLayout` in `blit-gui` holds the shared checks.
 - **Generation.** The shared `ImageHandle` counts updates, but a shared counter
   cannot tell the previous display list from the current one, so each renderer
   copies it into `Image::generation` when painting. It is part of `Hash` and
   `PartialEq`, which makes both damage trackers see the change. Consequence: call
-  an update before painting the frame; an update between paint and render is
-  drawn but only damaged on the next frame.
+  an update before painting the frame. An update after paint but before render
+  is drawn in that frame but damaged one frame late: the recorded generation is
+  stale, so the area is not marked until the next frame.
 - **CPU damage** is exactly the on-screen patches of the image (tested with
   tile size 1 and the command tracker). Updating re-scans the whole image for
-  alpha spans and opacity, even for a region update.
+  alpha spans and opacity, even for a region update: the spans are per row, but
+  the opaque flags are image-wide and a fully opaque image stores no rows, so a
+  partial rescan would need extra bookkeeping. Cost is O(image) per update.
 - Handles are arena indices; a handle from another renderer is not detected.
-- `blit-gui::Image` has a new public `generation` field, set by renderers.
+- `blit-gui::Image` has a new `generation` field of the opaque type `ImageGeneration`; its builder setter exists but users cannot construct a meaningful value.
+- Region updates on images whose texture rectangle does not start at (0, 0) are tested on CPU and wgpu.
 - The web host (0004) does not exist yet; it forwards to the CPU renderer.
 - wgpu in-place update is verified by `gui/gpu/tests/image_update.rs`, which
   renders and reads back. It runs on a Vulkan adapter when one exists (it did on
