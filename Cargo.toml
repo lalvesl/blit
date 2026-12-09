@@ -4,6 +4,7 @@ members = [
     "blit",
     "desktop",
     "examples",
+    "examples/android",
     "executor",
     "gui",
     "gui/widget",
