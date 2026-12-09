@@ -85,6 +85,15 @@ fn enter_and_space_click_a_focused_control() {
     assert_eq!(clicks.get(), 1);
     keyboard.press(Key::Character(' '), false, build);
     assert_eq!(clicks.get(), 2);
+    // holding the key does not click again
+    keyboard.frame(
+        Input::Key(KeyInput {
+            repeat: true,
+            ..KeyInput::new(Key::Enter)
+        }),
+        build,
+    );
+    assert_eq!(clicks.get(), 2);
     keyboard.press(Key::Character('x'), false, build);
     keyboard.press(Key::Escape, false, build);
     assert_eq!(clicks.get(), 2);

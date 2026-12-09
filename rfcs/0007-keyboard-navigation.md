@@ -69,7 +69,8 @@ between nodes. A form cannot be filled with the keyboard.
   last focused, else the first) and arrows and Home/End move among its stops with wrap-around. It is generic
   infrastructure; `Popover` with `content_role(Role::Menu)` makes its content a vertical group, and the
   demos' `select` makes its options a group.
-- `focused_visible` is "the latest input was a key press", cleared by any mouse or touch press. It is
+- `focused_visible` is "the latest navigating or activating key (Tab, arrows, Home, End, Enter, Space, Escape)
+  came after the last mouse or touch press"; typing does not turn it on. It is
   per tree, not per node, which matches `:focus-visible` closely enough for painting a ring.
 - `interact::press` clicks on Enter and Space for a focused node and claims the key, and reports `focused`
   and `focus_visible`. `press().keyboard(false)` turns it off; text inputs do, since they use Enter.
@@ -79,6 +80,10 @@ between nodes. A form cannot be filled with the keyboard.
   from a keyboard-focused trigger, and its content follows the trigger in tab order.
 - The popover, split and menu scenarios, and a page that composes a group, a hover popover and a split, are
   driven by key events only in `widget/tests/keyboard.rs`. The example binaries are not run by a test.
+- A multi-line text input leaves Tab unclaimed, so Tab moves focus out of it, like an HTML textarea.
+- A later description of a node replaces its earlier one for focus too, so describing it as not focusable or
+  disabled removes the stop. A trap that holds no stop leaves nothing focused while it is open, and clearing focus
+  in the build that closes a trap is not undone by the restore.
 - The TUI needs nothing special: it already delivers `Key::Tab` with the shift modifier, and its text input
   leaves Tab unclaimed.
 
