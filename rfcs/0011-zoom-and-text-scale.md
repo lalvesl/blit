@@ -63,6 +63,9 @@ pub struct Scales {
   change never serves stale layouts. Runs registered before a change keep their
   old size, so a host applies a new text scale between frames and requests one.
   Relative line heights and `OpticalSize::Fixed` are not scaled.
+- Ctrl+`0` reset is new behaviour; the zoom keys are still forwarded to the app.
+  Inputs queued before a zoom key in the same batch keep coordinates computed at
+  the old scale for one frame.
 - **Desktop.** `DesktopContext` has `scales: Scales` and
   `zoom_controls: ZoomControls { enabled, step, min, max }`. The app may write
   `scales` at any time (also before the first frame); the runner applies it at
