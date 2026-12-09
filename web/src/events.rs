@@ -1,0 +1,383 @@
+//! turns dom events into blit input
+
+use blit::{
+    LogicalPoint,
+    input::{Input, Key, KeyInput, Modifiers, MouseButton, ScrollPhase, TouchPhase},
+};
+use wasm_bindgen::{JsCast, prelude::*};
+use web_sys::{AddEventListenerOptions, Event, EventTarget, MouseEvent};
+
+use crate::{
+    host::{Host, Shared, frame, request},
+    keys,
+};
+
+/// the logical distance of one wheel line, like the desktop loop
+const LINE: f32 = 40.0;
+
+/// runs `handler` for each `name` event on `target`, then asks for a frame
+fn listen<E: JsCast + 'static>(
+    target: &EventTarget,
+    name: &str,
+    host: &Shared,
+    mut handler: impl FnMut(&mut Host, E) + 'static,
+) {
+    add(target, name, host, false, move |host, event| handler(host, event));
+}
+
+/// like [`listen`] but builds the frame inside the event, which a browser needs to open the
+/// on-screen keyboard: only a handler running for the user's gesture may focus a text area
+fn listen_now<E: JsCast + 'static>(
+    target: &EventTarget,
+    name: &str,
+    host: &Shared,
+    mut handler: impl FnMut(&mut Host, E) + 'static,
+) {
+    add(target, name, host, true, move |host, event| handler(host, event));
+}
+
+fn add<E: JsCast + 'static>(
+    target: &EventTarget,
+    name: &str,
+    host: &Shared,
+    now: bool,
+    mut handler: impl FnMut(&mut Host, E) + 'static,
+) {
+    let shared = host.clone();
+    let closure = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
+        // an event dispatched while a frame runs, such as a blur from releasing the text area, has no use
+        let Ok(mut host) = shared.try_borrow_mut() else { return };
+        if let Ok(event) = event.dyn_into::<E>() {
+            handler(&mut host, event);
+        }
+        drop(host);
+        if now {
+            frame(&shared);
+        } else {
+            request(&shared);
+        }
+    });
+    let _ = target.add_event_listener_with_callback(name, closure.as_ref().unchecked_ref());
+    closure.forget();
+}
+
+fn button(button: i16) -> MouseButton {
+    match button {
+        0 => MouseButton::Primary,
+        1 => MouseButton::Middle,
+        2 => MouseButton::Secondary,
+        3 => MouseButton::Back,
+        4 => MouseButton::Forward,
+        other => MouseButton::Other(other as u16),
+    }
+}
+
+fn modifiers(host: &Host, event: &MouseEvent) -> Modifiers {
+    keys::modifiers(
+        event.shift_key(),
+        event.ctrl_key(),
+        event.alt_key(),
+        event.meta_key(),
+        host.apple,
+    )
+}
+
+pub fn attach(host: &Shared) {
+    let (canvas, window, document, textarea) = {
+        let host = host.borrow();
+        let window = host.window.clone();
+        let document = window.document().expect("a window has a document");
+        (host.canvas.clone(), window, document, host.ime.element.clone())
+    };
+    resize(host);
+    scale(host);
+    listen::<Event>(&window, "resize", host, |_, _| {});
+    listen::<Event>(&window, "blur", host, |host, _| host.cancel_inputs());
+    listen::<Event>(&document, "visibilitychange", host, |host, _| host.cancel_inputs());
+    pointer(host, &canvas);
+    wheel(host, &canvas);
+    keyboard(host, &window);
+    text(host, &textarea);
+    listen::<web_sys::ClipboardEvent>(&document, "paste", host, |host, event| {
+        if let Some(data) = event.clipboard_data()
+            && let Ok(text) = data.get_data("text")
+        {
+            host.incoming_paste = Some(text);
+            // a paste from a menu or a soft keyboard arrives without its shortcut
+            if !std::mem::take(&mut host.paste_key) {
+                let modifiers = Modifiers::CONTROL;
+                for pressed in [true, false] {
+                    host.push_input(Input::Key(KeyInput {
+                        key: Key::Character('v'),
+                        modifiers,
+                        pressed,
+                        repeat: false,
+                    }));
+                }
+            }
+            event.prevent_default();
+        }
+    });
+}
+
+/// a frame follows any change of the canvas size, and the frame reads the new size
+fn resize(host: &Shared) {
+    let shared = host.clone();
+    let observed = Closure::<dyn FnMut(js_sys::Array)>::new(move |entries: js_sys::Array| {
+        let Ok(mut host) = shared.try_borrow_mut() else { return };
+        let size = entries.iter().find_map(|entry| {
+            let sizes = js_sys::Reflect::get(&entry, &"devicePixelContentBoxSize".into()).ok()?;
+            let size = js_sys::Array::from(&sizes).get(0);
+            let width = js_sys::Reflect::get(&size, &"inlineSize".into()).ok()?.as_f64()?;
+            let height = js_sys::Reflect::get(&size, &"blockSize".into()).ok()?.as_f64()?;
+            Some((width as u32, height as u32))
+        });
+        if size.is_some() {
+            host.device_size = size;
+        }
+        drop(host);
+        request(&shared);
+    });
+    let Ok(observer) = web_sys::ResizeObserver::new(observed.as_ref().unchecked_ref()) else {
+        return;
+    };
+    observed.forget();
+    let canvas = host.borrow().canvas.clone();
+    // device pixels are exact where the browser reports them, elsewhere the css size is scaled
+    let exact = js_sys::Reflect::get(&js_sys::global(), &"ResizeObserverEntry".into())
+        .ok()
+        .and_then(|entry| js_sys::Reflect::get(&entry, &"prototype".into()).ok())
+        .and_then(|prototype| js_sys::Reflect::has(&prototype, &"devicePixelContentBoxSize".into()).ok())
+        .unwrap_or(false);
+    if exact {
+        let options = web_sys::ResizeObserverOptions::new();
+        options.set_box(web_sys::ResizeObserverBoxOptions::DevicePixelContentBox);
+        observer.observe_with_options(&canvas, &options);
+    } else {
+        observer.observe(&canvas);
+    }
+}
+
+/// a change of the device pixel ratio without a resize, from browser zoom or another monitor,
+/// shows only as the resolution media query ceasing to match
+fn scale(host: &Shared) {
+    let window = host.borrow().window.clone();
+    let query = format!("(resolution: {}dppx)", window.device_pixel_ratio());
+    let Ok(Some(list)) = window.match_media(&query) else {
+        return;
+    };
+    let shared = host.clone();
+    let changed = Closure::once_into_js(move || {
+        scale(&shared);
+        // the observer reports device pixels only when the canvas size changes, so the old size is stale
+        shared.borrow_mut().device_size = None;
+        request(&shared);
+    });
+    let options = AddEventListenerOptions::new();
+    options.set_once(true);
+    let _ = list.add_event_listener_with_callback_and_add_event_listener_options(
+        "change",
+        changed.unchecked_ref(),
+        &options,
+    );
+}
+
+fn pointer(host: &Shared, canvas: &web_sys::HtmlCanvasElement) {
+    listen::<web_sys::PointerEvent>(canvas, "pointermove", host, |host, event| {
+        let position = host.logical(event.offset_x(), event.offset_y());
+        let modifiers = modifiers(host, &event);
+        host.modifiers = modifiers;
+        if event.pointer_type() == "touch" {
+            host.push_input(Input::Touch {
+                id: event.pointer_id() as u64,
+                position,
+                phase: TouchPhase::Move,
+            });
+        } else {
+            host.push_input(Input::MouseMove { position, modifiers });
+        }
+    });
+    listen_now::<web_sys::PointerEvent>(canvas, "pointerdown", host, |host, event| {
+        let position = host.logical(event.offset_x(), event.offset_y());
+        let modifiers = modifiers(host, &event);
+        host.modifiers = modifiers;
+        // keeps the drag going when the pointer leaves the canvas
+        let _ = host.canvas.set_pointer_capture(event.pointer_id());
+        let _ = host.canvas.focus();
+        if event.pointer_type() == "touch" {
+            host.push_input(Input::Touch {
+                id: event.pointer_id() as u64,
+                position,
+                phase: TouchPhase::Down,
+            });
+        } else {
+            host.push_input(Input::MouseDown {
+                position,
+                button: button(event.button()),
+                modifiers,
+            });
+        }
+    });
+    listen_now::<web_sys::PointerEvent>(canvas, "pointerup", host, |host, event| {
+        let position = host.logical(event.offset_x(), event.offset_y());
+        let modifiers = modifiers(host, &event);
+        host.modifiers = modifiers;
+        let _ = host.canvas.release_pointer_capture(event.pointer_id());
+        if event.pointer_type() == "touch" {
+            host.push_input(Input::Touch {
+                id: event.pointer_id() as u64,
+                position,
+                phase: TouchPhase::Up,
+            });
+        } else {
+            host.push_input(Input::MouseUp {
+                position,
+                button: button(event.button()),
+                modifiers,
+                leave: false,
+            });
+        }
+    });
+    listen::<web_sys::PointerEvent>(canvas, "pointercancel", host, |host, event| {
+        if event.pointer_type() == "touch" {
+            let position = host.logical(event.offset_x(), event.offset_y());
+            host.push_input(Input::Touch {
+                id: event.pointer_id() as u64,
+                position,
+                phase: TouchPhase::Cancel,
+            });
+        } else {
+            host.cancel_inputs();
+        }
+    });
+    listen::<web_sys::PointerEvent>(canvas, "pointerleave", host, |host, event| {
+        if event.pointer_type() != "touch" {
+            host.inputs.push(Input::MouseLeave);
+        }
+    });
+    listen::<Event>(canvas, "contextmenu", host, |_, event| event.prevent_default());
+}
+
+fn wheel(host: &Shared, canvas: &web_sys::HtmlCanvasElement) {
+    listen::<web_sys::WheelEvent>(canvas, "wheel", host, |host, event| {
+        // a pinch or ctrl and wheel zooms the page, which shows up as a new device pixel ratio
+        if event.ctrl_key() {
+            return;
+        }
+        event.prevent_default();
+        let position = host.logical(event.offset_x(), event.offset_y());
+        let css = (host.pixels_per_css / f64::from(host.scale)) as f32;
+        // dom deltas already point the way the content moves, like the desktop loop's negated winit deltas
+        let (x, y) = (event.delta_x() as f32, event.delta_y() as f32);
+        let (delta, continuous) = match event.delta_mode() {
+            web_sys::WheelEvent::DOM_DELTA_PIXEL => (LogicalPoint::new(x * css, y * css), true),
+            web_sys::WheelEvent::DOM_DELTA_LINE => (LogicalPoint::new(x * LINE, y * LINE), false),
+            _ => {
+                let page = host.canvas.client_height() as f32 * css;
+                (LogicalPoint::new(x * page, y * page), false)
+            }
+        };
+        let modifiers = modifiers(host, &event);
+        host.modifiers = modifiers;
+        host.push_input(Input::Scroll {
+            position,
+            delta,
+            modifiers,
+            continuous,
+            phase: ScrollPhase::Moved,
+        });
+    });
+}
+
+fn keyboard(host: &Shared, window: &web_sys::Window) {
+    for (name, pressed) in [("keydown", true), ("keyup", false)] {
+        listen::<web_sys::KeyboardEvent>(window, name, host, move |host, event| {
+            // the input method owns these, its result arrives as a composition
+            if event.is_composing() {
+                return;
+            }
+            // AltGr is control and alt on some platforms but only types a character
+            let altgr = event.get_modifier_state("AltGraph");
+            let modifiers = keys::modifiers(
+                event.shift_key(),
+                event.ctrl_key() && !altgr,
+                event.alt_key() && !altgr,
+                event.meta_key(),
+                host.apple,
+            );
+            host.modifiers = modifiers;
+            let name = event.key();
+            let key = keys::key(&name);
+            host.key_handled = pressed && key.is_some();
+            let Some(key) = key else { return };
+            let shortcut = modifiers.control() || modifiers.super_key();
+            // with a text area focused, text arrives as an input event the key must not cancel
+            let typing = host.ime.active && matches!(key, Key::Character(_)) && !shortcut;
+            if pressed && shortcut && key == Key::Character('v') {
+                host.paste_key = true;
+            }
+            if !shortcut && !typing && !matches!(key, Key::Function(_)) {
+                // keeps space, the arrows and the like from scrolling the page
+                event.prevent_default();
+            }
+            host.push_input(Input::Key(KeyInput {
+                key,
+                modifiers,
+                pressed,
+                repeat: event.repeat(),
+            }));
+            // option types characters on apple platforms, elsewhere alt chords are not text
+            let text_chord = host.apple || !modifiers.alt();
+            if pressed && !shortcut && text_chord && !host.ime.active && matches!(key, Key::Character(_)) {
+                host.push_text(&name);
+            }
+        });
+    }
+}
+
+/// text, composition and soft keyboard edits arrive at the hidden text area
+fn text(host: &Shared, textarea: &web_sys::HtmlTextAreaElement) {
+    listen::<web_sys::InputEvent>(textarea, "beforeinput", host, |host, event| {
+        if event.is_composing() {
+            return;
+        }
+        // all edits go through blit's own text state
+        event.prevent_default();
+        let edit = |host: &mut Host, key: Key, modifiers: Modifiers| {
+            // a physical key was already sent, a soft keyboard reports the edit only here
+            if !host.key_handled {
+                for pressed in [true, false] {
+                    host.push_input(Input::Key(KeyInput {
+                        key,
+                        modifiers,
+                        pressed,
+                        repeat: false,
+                    }));
+                }
+            }
+        };
+        match event.input_type().as_str() {
+            "insertText" | "insertReplacementText" => {
+                if let Some(data) = event.data() {
+                    host.push_text(&data);
+                }
+            }
+            "insertLineBreak" | "insertParagraph" => edit(host, Key::Enter, Modifiers::NONE),
+            "deleteContentBackward" => edit(host, Key::Backspace, Modifiers::NONE),
+            "deleteContentForward" => edit(host, Key::Delete, Modifiers::NONE),
+            "deleteWordBackward" => edit(host, Key::Backspace, Modifiers::CONTROL),
+            "deleteWordForward" => edit(host, Key::Delete, Modifiers::CONTROL),
+            // insertFromComposition and insertCompositionText are ignored on purpose: the text
+            // is committed once by compositionend, taking it here as well would double it
+            _ => {}
+        }
+        host.key_handled = false;
+    });
+    listen::<web_sys::CompositionEvent>(textarea, "compositionend", host, |host, event| {
+        if let Some(data) = event.data() {
+            host.push_text(&data);
+        }
+        host.ime.element.set_value("");
+    });
+    listen::<Event>(textarea, "blur", host, |host, _| host.ime.active = false);
+}

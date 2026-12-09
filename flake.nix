@@ -24,12 +24,16 @@
             "x86_64-pc-windows-gnu"
             "x86_64-pc-windows-msvc"
           ];
-          hostToolchain = fenix.packages.${system}.complete.withComponents [
-            "cargo"
-            "clippy"
-            "rust-src"
-            "rustc"
-            "rustfmt"
+          hostToolchain = fenix.packages.${system}.combine [
+            (fenix.packages.${system}.complete.withComponents [
+              "cargo"
+              "clippy"
+              "rust-src"
+              "rustc"
+              "rustfmt"
+            ])
+            # the browser build, see web/build.sh
+            fenix.packages.${system}.targets.wasm32-unknown-unknown.latest.rust-std
           ];
           crossToolchain = fenix.packages.${system}.combine (
             [ hostToolchain ]
@@ -38,6 +42,9 @@
           shell = toolchain: pkgs.mkShell ({
             packages = [
               toolchain
+              # the cli must match the wasm-bindgen crate version in Cargo.lock
+              pkgs.wasm-bindgen-cli
+              pkgs.binaryen
               pkgs.mononoki
               fenix.packages.${system}.rust-analyzer
             ] ++ pkgs.lib.optionals pkgs.stdenv.isLinux [

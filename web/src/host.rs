@@ -1,0 +1,341 @@
+//! the frame loop, the browser's counterpart of the desktop event loop
+
+use std::{cell::RefCell, rc::Rc, time::Duration};
+
+use blit::{
+    FrameInfo, LogicalPoint, Size, Tree, Ui,
+    input::{Input, Modifiers},
+};
+use blit_cpu::Pixel as _;
+use wasm_bindgen::{Clamped, JsCast, prelude::*};
+use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, ImageData, Window};
+use web_time::Instant;
+
+use crate::{
+    context::{Pixel, WebContext},
+    ime::Ime,
+};
+
+pub struct Host {
+    pub context: WebContext,
+    tree: Tree<WebContext>,
+    app: Box<dyn FnMut(Ui<'_, WebContext>)>,
+    pub inputs: Vec<Input<f32>>,
+    pub canvas: HtmlCanvasElement,
+    pub window: Window,
+    surface: CanvasRenderingContext2d,
+    pub ime: Ime,
+    started_at: Instant,
+    background: Pixel,
+    /// physical pixels per logical pixel
+    pub scale: f32,
+    /// physical pixels per css pixel
+    pub pixels_per_css: f64,
+    /// the canvas size in device pixels as the resize observer last reported it
+    pub device_size: Option<(u32, u32)>,
+    pub modifiers: Modifiers,
+    /// command is the shortcut modifier
+    pub apple: bool,
+    frame_pending: bool,
+    timer: Option<i32>,
+    /// text from a paste event, kept until a widget asks for it
+    pub incoming_paste: Option<String>,
+    /// the keydown for the paste shortcut was seen, so the paste event needs no key of its own
+    pub paste_key: bool,
+    /// the last keydown mapped to a key, otherwise a soft keyboard sends the edit as an input event
+    pub key_handled: bool,
+    rgba: Vec<u8>,
+}
+
+pub type Shared = Rc<RefCell<Host>>;
+
+enum Wake {
+    Now,
+    After(Duration),
+    Idle,
+}
+
+impl Host {
+    pub fn new(
+        context: WebContext,
+        app: Box<dyn FnMut(Ui<'_, WebContext>)>,
+        canvas: HtmlCanvasElement,
+        window: Window,
+        surface: CanvasRenderingContext2d,
+        ime: Ime,
+        background: blit_gui::color::Color,
+    ) -> Self {
+        let apple = window
+            .navigator()
+            .user_agent()
+            .is_ok_and(|agent| ["Mac", "iPhone", "iPad"].iter().any(|name| agent.contains(name)));
+        Self {
+            context,
+            tree: Tree::default(),
+            app,
+            inputs: Vec::new(),
+            canvas,
+            window,
+            surface,
+            ime,
+            started_at: Instant::now(),
+            background: Pixel::from_rgb(background.red, background.green, background.blue),
+            scale: 1.0,
+            pixels_per_css: 1.0,
+            device_size: None,
+            modifiers: Modifiers::NONE,
+            apple,
+            frame_pending: false,
+            timer: None,
+            incoming_paste: None,
+            paste_key: false,
+            key_handled: false,
+            rgba: Vec::new(),
+        }
+    }
+
+    pub fn request_frame(&mut self) {
+        self.tree.request_frame();
+    }
+
+    /// follows the canvas to its css size and the device pixel ratio
+    fn sync_size(&mut self) {
+        let ratio = self.window.device_pixel_ratio();
+        let ratio = if ratio.is_finite() && ratio > 0.0 { ratio } else { 1.0 };
+        let css = self.canvas.get_bounding_client_rect();
+        let estimate = (
+            (css.width() * ratio).round().max(1.0) as u32,
+            (css.height() * ratio).round().max(1.0) as u32,
+        );
+        // the reported device size is exact, unless it is stale or disagrees with the ratio
+        let (width, height) = self
+            .device_size
+            .filter(|size| size.0.abs_diff(estimate.0) <= 2 && size.1.abs_diff(estimate.1) <= 2)
+            .unwrap_or(estimate);
+        self.pixels_per_css = if css.width() > 0.0 {
+            f64::from(width) / css.width()
+        } else {
+            ratio
+        };
+        let renderer = &mut self.context.renderer;
+        if self.canvas.width() != width || self.canvas.height() != height {
+            self.canvas.set_width(width);
+            self.canvas.set_height(height);
+            renderer.buffer_mut().resize(width as usize, height as usize);
+            renderer.buffer_mut().pixels_mut().fill(self.background);
+            renderer.invalidate_all();
+            self.tree.request_frame();
+        }
+        if self.scale != ratio as f32 {
+            self.scale = ratio as f32;
+            renderer.set_scale(self.scale);
+            self.tree.request_frame();
+        }
+    }
+
+    /// css pixels from the canvas corner to logical pixels
+    pub fn logical(&self, x: i32, y: i32) -> LogicalPoint {
+        let factor = self.pixels_per_css / f64::from(self.scale);
+        LogicalPoint::new((f64::from(x) * factor) as f32, (f64::from(y) * factor) as f32)
+    }
+
+    pub fn push_text(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        if let Some(Input::Text(pending)) = self.inputs.last_mut() {
+            pending.push_str(text);
+        } else {
+            self.inputs.push(Input::Text(text.into()));
+        }
+    }
+
+    /// moves and scrolls collapse into the one already waiting, like the desktop loop
+    pub fn push_input(&mut self, input: Input<f32>) {
+        if let Input::MouseMove { position, modifiers } = input
+            && let Some(Input::MouseMove {
+                position: pending,
+                modifiers: pending_modifiers,
+            }) = self.inputs.last_mut()
+        {
+            *pending = position;
+            *pending_modifiers = modifiers;
+        } else if let Input::Scroll {
+            position,
+            delta,
+            modifiers,
+            continuous,
+            phase,
+        } = input
+            && let Some(Input::Scroll {
+                position: pending_position,
+                delta: pending_delta,
+                modifiers: pending_modifiers,
+                continuous: pending_continuous,
+                phase: pending_phase,
+            }) = self.inputs.last_mut()
+            && *pending_modifiers == modifiers
+            && *pending_continuous == continuous
+            && *pending_phase == phase
+        {
+            *pending_position = position;
+            *pending_delta = LogicalPoint::new(pending_delta.x + delta.x, pending_delta.y + delta.y);
+        } else {
+            self.inputs.push(input);
+        }
+    }
+
+    pub fn cancel_inputs(&mut self) {
+        self.modifiers = Modifiers::NONE;
+        self.inputs.push(Input::Cancel);
+    }
+
+    fn build(&mut self, info: FrameInfo<f32>, input: Input<f32>) {
+        let time = self.started_at.elapsed();
+        let app = &mut self.app;
+        self.tree
+            .build(&mut self.context, info, time, input, |ui: Ui<'_, WebContext>| app(ui));
+        self.context.pending_paste = None;
+        self.tree.layout(&mut self.context);
+    }
+
+    fn paste_ready(&self) -> bool {
+        self.context.paste_requested && self.incoming_paste.is_some()
+    }
+
+    /// the desktop `redraw`
+    fn redraw(&mut self) {
+        self.sync_size();
+        let time = self.started_at.elapsed();
+        let timer_due = self.tree.next_timer_deadline().is_some_and(|deadline| time >= deadline);
+        if self.inputs.is_empty() && !self.tree.has_pending_redraw() && !timer_due && !self.paste_ready() {
+            return;
+        }
+        let (width, height) = (self.canvas.width(), self.canvas.height());
+        let info = FrameInfo::new(Size::new(width as f32 / self.scale, height as f32 / self.scale));
+        let no_input = self.inputs.is_empty().then_some(Input::None);
+        self.context.renderer.reset_frame();
+        self.context.field = None;
+        let inputs = std::mem::take(&mut self.inputs);
+        for input in inputs.into_iter().chain(no_input) {
+            self.build(info, input);
+        }
+        if self.paste_ready() {
+            self.context.paste_requested = false;
+            self.context.pending_paste = self.incoming_paste.take();
+            self.build(info, Input::None);
+        }
+        // text the widgets did not ask for is stale by the next paste
+        self.incoming_paste = None;
+        self.tree.paint(
+            &mut self.context,
+            |cx, area, radius| cx.renderer.push_clip(area, radius),
+            |cx| cx.renderer.pop_clip(),
+        );
+        // the buffer lives across frames, so it holds the previous one
+        self.context.renderer.render(1);
+        self.present();
+        let physical = f64::from(self.scale) / self.pixels_per_css;
+        self.ime.apply(self.context.field, &self.canvas, physical);
+    }
+
+    /// copies the union of the damaged rectangles into the canvas
+    fn present(&mut self) {
+        let renderer = &mut self.context.renderer;
+        let screen = renderer.screen();
+        let mut bounds: Option<(i32, i32, i32, i32)> = None;
+        for rect in renderer.damage() {
+            let (x0, y0) = (rect.x.max(0), rect.y.max(0));
+            let (x1, y1) = (
+                (rect.x + rect.width).min(screen.width),
+                (rect.y + rect.height).min(screen.height),
+            );
+            if x0 < x1 && y0 < y1 {
+                bounds = Some(match bounds {
+                    Some((a, b, c, d)) => (a.min(x0), b.min(y0), c.max(x1), d.max(y1)),
+                    None => (x0, y0, x1, y1),
+                });
+            }
+        }
+        let Some((x0, y0, x1, y1)) = bounds else { return };
+        let (x0, y0, x1, y1) = (x0 as usize, y0 as usize, x1 as usize, y1 as usize);
+        let stride = screen.width as usize;
+        let pixels = renderer.buffer().pixels();
+        // putImageData wants r, g, b, a bytes in memory, which is what the little endian pixel holds
+        debug_assert_eq!(Pixel::from_rgb(1, 2, 3).raw().to_le_bytes(), [1, 2, 3, 255]);
+        // safety: the pixel is a transparent u32 with no padding, and the bytes are borrowed with the pixels
+        let bytes = unsafe { std::slice::from_raw_parts(pixels.as_ptr().cast::<u8>(), std::mem::size_of_val(pixels)) };
+        self.rgba.clear();
+        for y in y0..y1 {
+            self.rgba
+                .extend_from_slice(&bytes[(y * stride + x0) * 4..(y * stride + x1) * 4]);
+        }
+        if let Ok(image) =
+            ImageData::new_with_u8_clamped_array_and_sh(Clamped(&self.rgba), (x1 - x0) as u32, (y1 - y0) as u32)
+        {
+            let _ = self.surface.put_image_data(&image, x0 as f64, y0 as f64);
+        }
+    }
+
+    /// when the next frame is due, like the desktop `about_to_wait`
+    fn wake(&self) -> Wake {
+        let now = self.started_at.elapsed();
+        if self.tree.has_pending_redraw() || !self.inputs.is_empty() || self.paste_ready() {
+            return Wake::Now;
+        }
+        match self.tree.next_timer_deadline() {
+            Some(deadline) if deadline <= now => Wake::Now,
+            Some(deadline) => Wake::After(deadline - now),
+            None => Wake::Idle,
+        }
+    }
+}
+
+/// asks for a frame unless one is already coming. never call it while `host` is borrowed
+pub fn request(host: &Shared) {
+    {
+        let mut host = host.borrow_mut();
+        if host.frame_pending {
+            return;
+        }
+        host.frame_pending = true;
+    }
+    let shared = host.clone();
+    let callback = Closure::once_into_js(move || {
+        shared.borrow_mut().frame_pending = false;
+        frame(&shared);
+    });
+    let window = host.borrow().window.clone();
+    let _ = window.request_animation_frame(callback.unchecked_ref());
+}
+
+/// builds and presents what is due now, then arms the next wake up: another animation frame while
+/// something animates, a timeout for the nearest timer, nothing when idle
+pub fn frame(host: &Shared) {
+    let wake = {
+        let mut host = host.borrow_mut();
+        host.redraw();
+        host.wake()
+    };
+    match wake {
+        Wake::Now => request(host),
+        Wake::After(wait) => {
+            let shared = host.clone();
+            let callback = Closure::once_into_js(move || {
+                shared.borrow_mut().timer = None;
+                request(&shared);
+            });
+            let mut host = host.borrow_mut();
+            if let Some(timer) = host.timer.take() {
+                host.window.clear_timeout_with_handle(timer);
+            }
+            // rounded up, a timer that fires early would only ask for another frame
+            let millis = (wait.as_secs_f64() * 1000.0).ceil() as i32;
+            host.timer = host
+                .window
+                .set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), millis)
+                .ok();
+        }
+        Wake::Idle => {}
+    }
+}
