@@ -2,6 +2,8 @@
 //!
 //! supports wayland and x11 on linux, macos, windows, android, and ios
 //!
+//! the clipboard works on wayland, macos, and windows only, copy and paste are no-ops on x11, android, and ios
+//!
 //! implement [`Application`] and pass it to [`run`]
 //!
 //! use [`Session::pump`] when the application owns its loop, which every platform but ios allows

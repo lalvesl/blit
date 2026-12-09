@@ -36,6 +36,11 @@ impl<G: GraphicsBackend> DesktopContext<G> {
 
     pub fn new(window: Arc<Window>, graphics: G) -> Self {
         let clipboard = Clipboard::new(window.clone());
+        #[cfg(target_os = "linux")]
+        if clipboard.is_none() {
+            static WARNED: std::sync::Once = std::sync::Once::new();
+            WARNED.call_once(|| eprintln!("blit-desktop: clipboard is unavailable, only wayland sessions have one"));
+        }
         Self {
             profiler: FrameProfiler::default(),
             graphics,
