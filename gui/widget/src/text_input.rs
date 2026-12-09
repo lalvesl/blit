@@ -18,6 +18,9 @@ blit::builder! {
     pub struct TextInput<'a> {
         new(state: &'a mut TextInputState),
         multiline: bool = false,
+        /// names the input to assistive technology
+        #[into]
+        label: StrSource<'a> = StrSource::default(),
         keymap: fn(KeyboardEvent<'_>, bool) -> Option<Edit> = default_keymap,
         style: TextStyle<'a> = TextStyle::new(),
         padding: Sides<f32> = Sides::all(0.0),
@@ -38,6 +41,7 @@ impl TextInput<'_> {
         let Self {
             state,
             multiline,
+            label,
             keymap,
             style,
             padding,
@@ -55,6 +59,7 @@ impl TextInput<'_> {
             &mut ui,
             state,
             multiline,
+            label,
             keymap,
             padding,
             |cx, text| cx.text().text_run(text, style),

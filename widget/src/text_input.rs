@@ -2,7 +2,8 @@ use alloc::{collections::VecDeque, string::String, vec::Vec};
 use core::time::Duration;
 
 use blit::{
-    Axis, KeyboardEvent, Point, Rect, Scalar, Sides, Ui,
+    Action, Actions, Axis, KeyboardEvent, Point, Rect, Role, Scalar, SemanticState, Semantics, Sides, StrSource, Ui,
+    Value,
     input::{Input, Key, MouseButton, TouchPhase},
 };
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
@@ -165,10 +166,12 @@ pub struct Response {
 
 /// drives text input interactions, scrolling, and line navigation against backend text queries
 /// the queries reuse the run `text_run` registers, which is returned for painting
+/// `label` names the input to assistive technology, and an empty one leaves it unnamed
 pub fn drive<C: Context + Clipboard, R: Copy>(
     ui: &mut Ui<'_, C>,
     state: &mut State<C::Scalar>,
     multiline: bool,
+    label: StrSource<'_>,
     keymap: fn(KeyboardEvent<'_>, bool) -> Option<Edit>,
     padding: Sides<C::Scalar>,
     text_run: impl FnOnce(&mut C, &str) -> R,
@@ -183,6 +186,7 @@ pub fn drive<C: Context + Clipboard, R: Copy>(
         interact::drag().axis(Axis::Horizontal)
     });
     let editing = ui.interact(interact::keyboard(move |event| keymap(event, multiline)).require_focus(true));
+    let action = ui.interact(interact::action());
     let mut focused = focus;
     if focused && editing == Some(Edit::Blur) {
         ui.clear_focus();
@@ -209,6 +213,19 @@ pub fn drive<C: Context + Clipboard, R: Copy>(
     let mut response = state.update(if focused { editing } else { None }, input_text, multiline, ui.time());
     if focused && let Some(text) = ui.context().paste() {
         response.changed |= state.paste(text, multiline, ui.time());
+    }
+    if action == Some(Actions::SET_VALUE)
+        && let Input::Action {
+            action: Action::SetText(text),
+            ..
+        } = ui.input()
+    {
+        state.set_value(text.as_str());
+        state.cursor = state.value.len();
+        state.anchor = state.cursor;
+        state.preferred_x = None;
+        state.upstream = false;
+        response.changed = true;
     }
     response.focused = focused;
     let run = text_run(ui.context_mut(), &state.value);
@@ -323,6 +340,15 @@ pub fn drive<C: Context + Clipboard, R: Copy>(
     } else if focused && (response.changed || (state.cursor, state.anchor) != before) {
         ui.request_frame();
     }
+    let mut semantics = Semantics::new(Role::TextInput)
+        .label(label)
+        .value(Value::Text(StrSource::Borrowed(&state.value)))
+        .actions(Actions::FOCUS | Actions::SET_VALUE)
+        .focusable(true);
+    if multiline {
+        semantics = semantics.state(SemanticState::MULTILINE);
+    }
+    ui.semantics(semantics);
     (response, run)
 }
 
