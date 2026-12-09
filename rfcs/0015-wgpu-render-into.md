@@ -31,7 +31,7 @@ texture — the right shape for embedding. Two things stand in the way:
 impl Renderer {
     /// records this frame's passes into `encoder`, drawing into `view`;
     /// the caller submits
-    pub fn render_into(&mut self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, size: Size<u32>);
+    pub fn render_into(&mut self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView);
 }
 ```
 
@@ -53,23 +53,38 @@ impl Renderer {
 
 ## Implementation notes
 
-- `render_into(encoder, view, size)` records every pass (output pass, effect
+- `render_into(encoder, view)` records every pass (output pass, effect
   snapshot copies, present pass) into the caller's encoder. Only a view is
   needed: effect copies read renderer-owned textures, never the target.
-  `view.texture().format()` is asserted equal to the renderer format.
+  The frame size is `view.texture()`'s size, so views must cover a single mip
+  and layer; there is no separate `size` argument to get wrong.
+- Format check: `view.texture().format()` is asserted equal to the renderer
+  format. wgpu does not expose a view's own format, so a linear view of an sRGB
+  texture is rejected although valid, and an sRGB view of an `Rgba8Unorm`
+  texture passes. An explicit view-format argument was rejected: it would
+  only be trusted, not verified, and the documented pattern (a plain
+  `Rgba8Unorm` texture) never needs it.
 - `render` and `render_profiled` share a private wrapper that creates the
   encoder, calls the same recording path, resolves timestamps and submits.
 - Timestamps: `render_into` does not record GPU pass timestamps. Resolving
   them needs the caller's submit to be observed, which the renderer cannot
   see, so profiling stays on `render_profiled`.
 - Uploads stay on `queue.write_*`; wgpu applies them before the next submit,
-  so the caller's submit sees them. The encoder must be submitted before the
-  next `render_into` (frame buffers are rewritten).
+  so the caller's submit sees them.
+- Contract: the caller must submit the encoder before the next `render_into`
+  or `render`. The frame buffers are rewritten by the next frame, so two
+  unsubmitted encoders would both see the second frame's data. Nothing
+  detects this; the failure is silent. The doc comment has it under
+  `# Contract`.
 - Compositing: the format must be linear. The example
   (`examples/wgpu_embed.rs`, feature `wgpu`) renders into an `Rgba8Unorm`
-  texture and composites it with a premultiplied-alpha pass onto an sRGB
-  surface through a linear view (`view_formats`), so pixels are copied
+  texture and composites it with a premultiplied-alpha pass onto the surface.
+  It uses a linear surface format when offered; otherwise it keeps the sRGB
+  format and writes through a linear view (`view_formats`, native only: GL
+  and WebGL2 lack it), so pixels are copied
   without a second gamma encode.
 - Tested by `render_into_matches_render` in `gui/gpu/tests/native.rs`
-  (pixel-identical readback against `render`, run on a real Vulkan adapter).
+  (pixel-identical readback against `render`, run on a real Vulkan adapter),
+  including a framebuffer-reading command so the effect target and present
+  pass are covered.
   The example is compile-checked only, not run (no window).
