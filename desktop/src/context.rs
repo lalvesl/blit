@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use blit::{LogicalRect, Paint};
+use blit::{LogicalRect, Paint, Sides};
 use blit_gui::text::TextSystem;
 use blit_profile::FrameProfiler;
 use winit::window::Window;
@@ -14,12 +14,26 @@ pub struct DesktopContext<G> {
     /// set by the window close request or by the app to exit after the frame
     /// clear inside [`Application::build`](crate::Application::build) to cancel closing
     pub quit: bool,
+    /// logical insets of the window covered by notches, rounded corners and system bars
+    /// zero where the platform reports nothing, which is every platform on winit 0.30
+    /// hosts that learn the insets from the platform, such as through jni on android, write them here
+    pub safe_area: Sides<f32>,
+    /// logical height of the window covered by the on-screen keyboard, zero when hidden or unknown
+    pub keyboard_inset: f32,
     pub(crate) clipboard: Option<Clipboard>,
     pub(crate) paste_requested: bool,
     pub(crate) pending_paste: Option<String>,
 }
 
 impl<G: GraphicsBackend> DesktopContext<G> {
+    /// shows or hides the on-screen keyboard on android and ios
+    ///
+    /// call with true when a text input gains focus and with false when it loses it
+    /// winit maps it to `set_ime_allowed`, which raises the keyboard on mobile and enables ime on desktop
+    pub fn set_soft_keyboard(&self, visible: bool) {
+        self.window.set_ime_allowed(visible);
+    }
+
     pub fn new(window: Arc<Window>, graphics: G) -> Self {
         let clipboard = Clipboard::new(window.clone());
         Self {
@@ -27,6 +41,8 @@ impl<G: GraphicsBackend> DesktopContext<G> {
             graphics,
             window,
             quit: false,
+            safe_area: Sides::default(),
+            keyboard_inset: 0.0,
             clipboard,
             paste_requested: false,
             pending_paste: None,
