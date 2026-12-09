@@ -289,6 +289,16 @@ impl<'a, T: Scalar> SemanticNode<'a, T> {
         self.entry.bounds
     }
 
+    /// the area the layout clips the node to, the screen when nothing clips it
+    pub fn clip(&self) -> Rect<T> {
+        self.entry.clip
+    }
+
+    /// the part of the node that shows, none when it is clipped away entirely
+    pub fn visible(&self) -> Option<Rect<T>> {
+        self.entry.bounds.intersection(self.entry.clip)
+    }
+
     pub fn role(&self) -> Role {
         self.entry.role
     }
@@ -351,6 +361,26 @@ impl<'a, T: Scalar> SemanticTree<'a, T> {
 
     pub fn get(&self, id: Id) -> Option<SemanticNode<'a, T>> {
         find(&self.state.index, &self.state.entries, id).map(|index| self.node(index))
+    }
+
+    /// the described children of `id` in order, empty for an unknown id
+    pub fn children(&self, id: Id) -> impl Iterator<Item = SemanticNode<'a, T>> + use<'a, T> {
+        let state = self.state;
+        let (mut next, end) = find(&state.index, &state.entries, id).map_or((state.entries.len(), 0), |position| {
+            (position + 1, state.entries[position].end)
+        });
+        core::iter::from_fn(move || {
+            let entry = state.entries.get(next).filter(|entry| entry.node <= end)?;
+            // the next child starts past this child's whole subtree
+            next += 1;
+            while state.entries.get(next).is_some_and(|after| after.node <= entry.end) {
+                next += 1;
+            }
+            Some(SemanticNode {
+                entry,
+                text: &state.text,
+            })
+        })
     }
 
     /// the nodes added or altered since the previous frame, including parents whose children changed
@@ -426,6 +456,12 @@ struct Entry<T> {
     actions: Actions,
     focusable: bool,
     change: Change,
+    // the last node of this build's subtree, so descendants follow contiguously
+    end: u32,
+    // the described sibling before this one under its parent
+    sibling: Option<Id>,
+    // where the layout clips it, the screen when nothing does
+    clip: Rect<T>,
 }
 
 /// the semantic tree of this and the previous frame
@@ -444,12 +480,19 @@ pub struct SemanticsState<T> {
     changed: Vec<u32>,
     removed: Vec<Id>,
     // open described ancestors while resolving parents
-    stack: Vec<(u32, Id)>,
+    stack: Vec<Open>,
     // whether entries need sorting into tree order
     unsorted: bool,
 }
 
 const MISSING: u32 = u32::MAX;
+
+// a described ancestor whose subtree the scan is inside
+struct Open {
+    end: u32,
+    id: Id,
+    last_child: Option<Id>,
+}
 
 impl<T: Scalar> SemanticsState<T> {
     #[inline]
@@ -504,6 +547,9 @@ impl<T: Scalar> SemanticsState<T> {
             actions: semantics.actions,
             focusable: semantics.focusable,
             change: Change::None,
+            end: node,
+            sibling: None,
+            clip: Rect::default(),
         };
         match self.entries.last_mut() {
             Some(last) if last.node == node => *last = entry,
@@ -529,7 +575,14 @@ impl<T: Scalar> SemanticsState<T> {
     }
 
     /// attaches each entry to its described ancestor, takes bounds from the layout and diffs
-    pub fn resolve(&mut self, nodes: &[StoredNode], placements: &[Rect<T>]) {
+    pub fn resolve(
+        &mut self,
+        nodes: &[StoredNode],
+        placements: &[Rect<T>],
+        clips: &[ResolvedClipId],
+        resolved: &[ResolvedClip<T>],
+        screen: Rect<T>,
+    ) {
         if self.entries.is_empty() {
             return;
         }
@@ -545,12 +598,23 @@ impl<T: Scalar> SemanticsState<T> {
         }
         self.stack.clear();
         for entry in &mut self.entries {
-            while self.stack.last().is_some_and(|&(end, _)| end < entry.node) {
+            while self.stack.last().is_some_and(|open| open.end < entry.node) {
                 self.stack.pop();
             }
-            entry.parent = self.stack.last().map(|&(_, id)| id);
+            let parent = self.stack.last_mut();
+            entry.parent = parent.as_ref().map(|open| open.id);
+            entry.sibling = parent.and_then(|open| open.last_child.replace(entry.id));
             entry.bounds = placements[entry.node as usize];
-            self.stack.push((nodes[entry.node as usize].subtree_end, entry.id));
+            entry.end = nodes[entry.node as usize].subtree_end;
+            entry.clip = clips
+                .get(entry.node as usize)
+                .and_then(|clip| clip.index())
+                .map_or(screen, |clip| resolved[clip].bounds);
+            self.stack.push(Open {
+                end: entry.end,
+                id: entry.id,
+                last_child: None,
+            });
         }
         for (position, entry) in self.entries.iter().enumerate() {
             let slot = entry.id.slot as usize;
@@ -574,22 +638,24 @@ impl<T: Scalar> SemanticsState<T> {
                 Some(_) => Change::Altered,
             };
         }
-        // a parent's children changed when one joined or left
+        // a parent's children changed when one joined, left, moved in or out, or changed places
         for position in 0..self.entries.len() {
             let entry = self.entries[position];
-            if entry.change == Change::Added
-                && let Some(parent) = entry.parent.and_then(|id| find(&self.index, &self.entries, id))
-            {
-                self.mark(parent);
+            match find(&self.previous_index, &self.previous, entry.id).map(|previous| self.previous[previous]) {
+                None => self.mark_id(entry.parent),
+                Some(previous) if previous.parent != entry.parent => {
+                    self.mark_id(entry.parent);
+                    self.mark_id(previous.parent);
+                }
+                Some(previous) if previous.sibling != entry.sibling => self.mark_id(entry.parent),
+                Some(_) => {}
             }
         }
         for position in 0..self.previous.len() {
             let previous = self.previous[position];
             if find(&self.index, &self.entries, previous.id).is_none() {
                 self.removed.push(previous.id);
-                if let Some(parent) = previous.parent.and_then(|id| find(&self.index, &self.entries, id)) {
-                    self.mark(parent);
-                }
+                self.mark_id(previous.parent);
             }
         }
         for (position, entry) in self.entries.iter().enumerate() {
@@ -599,10 +665,13 @@ impl<T: Scalar> SemanticsState<T> {
         }
     }
 
-    fn mark(&mut self, position: usize) {
-        let entry = &mut self.entries[position];
-        if entry.change == Change::None {
-            entry.change = Change::Altered;
+    // marks the entry for `id` altered, if this frame still has it
+    fn mark_id(&mut self, id: Option<Id>) {
+        if let Some(position) = id.and_then(|id| find(&self.index, &self.entries, id)) {
+            let entry = &mut self.entries[position];
+            if entry.change == Change::None {
+                entry.change = Change::Altered;
+            }
         }
     }
 }
@@ -615,6 +684,7 @@ fn find<T>(index: &[u32], entries: &[Entry<T>], id: Id) -> Option<usize> {
 fn same<T: Scalar>(entry: &Entry<T>, text: &str, other: &Entry<T>, other_text: &str) -> bool {
     entry.parent == other.parent
         && entry.bounds == other.bounds
+        && entry.clip == other.clip
         && entry.role == other.role
         && entry.state == other.state
         && entry.actions == other.actions

@@ -195,7 +195,7 @@ impl<'a, T: Scalar> InteractCx<'a, T> {
     /// the request assistive technology made of this widget, if any
     ///
     /// only a node that advertises the action in its [`Semantics::actions`] is expected to handle it.
-    /// the payload of a [`Action::SetText`] stays in [`Self::input`] for interactions that cannot copy it
+    /// a response must be `Copy`, so read a payload such as [`Action::SetText`] with [`crate::Ui::action`]
     pub fn action(&self) -> Option<&'a Action> {
         match self.input {
             Input::Action { node, action } if *node == self.id && self.node != UNRESOLVED => Some(action),

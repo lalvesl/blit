@@ -172,6 +172,16 @@ impl<'ui, C: Context> Ui<'ui, C> {
         }
     }
 
+    /// the request assistive technology made of this node this frame, with its payload
+    ///
+    /// interactions see the same request through [`InteractCx::action`]
+    pub fn action(&self) -> Option<&Action> {
+        match &self.tree.input {
+            Input::Action { node, action } if *node == self.id => Some(action),
+            _ => None,
+        }
+    }
+
     /// whether the tree is collecting semantics, for skipping work that only feeds [`Self::semantics`]
     #[inline]
     pub fn semantics_enabled(&self) -> bool {
@@ -530,6 +540,14 @@ impl<C: Context> NodeRef<'_, C> {
     #[track_caller]
     pub fn interval(&mut self, period: Duration) -> Timer<'_> {
         timer_target(self.tree, self.target, period, true, Location::caller())
+    }
+
+    /// see [`Ui::action`]
+    pub fn action(&self) -> Option<&Action> {
+        match &self.tree.input {
+            Input::Action { node, action } if *node == self.target => Some(action),
+            _ => None,
+        }
     }
 
     /// see [`Ui::focus`]

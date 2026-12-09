@@ -389,3 +389,160 @@ fn numbers_survive_the_round_trip() {
         }))
     ));
 }
+
+fn roles(tree: &Tree<TestContext>) -> Vec<Role> {
+    tree.semantics().unwrap().changed().map(|node| node.role()).collect()
+}
+
+#[test]
+fn reparenting_changes_both_parents() {
+    let (mut tree, mut context) = collecting();
+    let parent = Cell::new(0);
+    let build = |ui: Ui<'_>| {
+        let mut root = ui.layout(Overlay);
+        let mut group = |key: u32, role, child: bool| {
+            let mut node = root.child().key(Scope::ROOT, key).layout(Overlay);
+            node.semantics(Semantics::new(role));
+            if child {
+                let mut leaf = node.child().key(Scope::ROOT, 10u32).ui();
+                leaf.semantics(Semantics::new(Role::Button));
+                leaf.insert(Fill('b', Size::new(5.0, 5.0)));
+            }
+        };
+        group(1, Role::List, parent.get() == 0);
+        group(2, Role::Menu, parent.get() == 1);
+    };
+    render(&mut tree, &mut context, build);
+    render(&mut tree, &mut context, build);
+    parent.set(1);
+    render(&mut tree, &mut context, build);
+    let semantics = tree.semantics().unwrap();
+    let button = semantics.nodes().find(|node| node.role() == Role::Button).unwrap();
+    let menu = semantics.nodes().find(|node| node.role() == Role::Menu).unwrap();
+    assert_eq!(button.parent(), Some(menu.id()));
+    assert!(semantics.removed().is_empty());
+    let mut changed = roles(&tree);
+    changed.sort_by_key(|role| *role as u8);
+    assert_eq!(changed, [Role::Button, Role::List, Role::Menu]);
+}
+
+#[test]
+fn reordering_siblings_changes_the_parent() {
+    let (mut tree, mut context) = collecting();
+    let order = Cell::new([1u32, 2, 3]);
+    let build = |ui: Ui<'_>| {
+        let mut root = ui.layout(Overlay);
+        let mut list = root.child().layout(Overlay);
+        list.semantics(Semantics::new(Role::List));
+        for key in order.get() {
+            let mut item = list.child().key(Scope::ROOT, key).ui();
+            item.semantics(Semantics::new(Role::ListItem).label(format_args!("{key}")));
+            item.insert(Fill('i', Size::new(5.0, 5.0)));
+        }
+    };
+    render(&mut tree, &mut context, build);
+    render(&mut tree, &mut context, build);
+    assert!(roles(&tree).is_empty());
+    order.set([3, 1, 2]);
+    render(&mut tree, &mut context, build);
+    assert_eq!(roles(&tree), [Role::List]);
+    let semantics = tree.semantics().unwrap();
+    let list = semantics.nodes().find(|node| node.role() == Role::List).unwrap();
+    let labels: Vec<_> = semantics
+        .children(list.id())
+        .map(|node| node.label().unwrap().to_owned())
+        .collect();
+    assert_eq!(labels, ["3", "1", "2"]);
+}
+
+#[test]
+fn removing_a_subtree_reports_every_descendant_and_marks_the_parent_once() {
+    let (mut tree, mut context) = collecting();
+    let present = Cell::new(true);
+    let build = |ui: Ui<'_>| {
+        let mut root = ui.layout(Overlay);
+        if present.get() {
+            let mut group = root.child().layout(Overlay);
+            group.semantics(Semantics::new(Role::Group));
+            let mut inner = group.child().layout(Overlay);
+            inner.semantics(Semantics::new(Role::List));
+            let mut leaf = inner.child().ui();
+            leaf.semantics(Semantics::new(Role::ListItem));
+            leaf.insert(Fill('i', Size::new(5.0, 5.0)));
+        }
+    };
+    render(&mut tree, &mut context, build);
+    let ids: Vec<_> = tree
+        .semantics()
+        .unwrap()
+        .nodes()
+        .skip(1)
+        .map(|node| node.id())
+        .collect();
+    present.set(false);
+    render(&mut tree, &mut context, build);
+    let semantics = tree.semantics().unwrap();
+    assert_eq!(semantics.removed(), ids);
+    assert_eq!(roles(&tree), [Role::Window]);
+    assert_eq!(semantics.len(), 1);
+}
+
+#[test]
+fn actions_for_removed_nodes_are_dropped() {
+    let (mut tree, mut context) = collecting();
+    let present = Cell::new(true);
+    let build = |mut ui: Ui<'_>| {
+        let id = ui.resolve(Scope::ROOT, 1);
+        let mut root = ui.layout(Overlay);
+        let mut seen = None;
+        if present.get() {
+            let mut node = root.child().key(Scope::ROOT, 1).ui();
+            node.semantics(Semantics::new(Role::Button).actions(Actions::CLICK));
+            node.insert(Fill('b', Size::new(5.0, 5.0)));
+            seen = node.interact(Actions3);
+        }
+        (id, seen)
+    };
+    let (id, _) = render(&mut tree, &mut context, build);
+    present.set(false);
+    render(&mut tree, &mut context, build);
+    present.set(true);
+    let input = Input::Action {
+        node: id,
+        action: Action::Click,
+    };
+    // the node lives again, but a gone node's id stays dead
+    let (_, seen) = render_inputs(&mut tree, &mut context, Duration::ZERO, [input], build);
+    assert_eq!(seen, None);
+}
+
+#[test]
+fn children_and_clips() {
+    let (mut tree, mut context) = collecting();
+    render(&mut tree, &mut context, |ui| form(ui, "settings", false, true));
+    let semantics = tree.semantics().unwrap();
+    let roles: Vec<_> = semantics.children(Id::ROOT).map(|node| node.role()).collect();
+    assert_eq!(roles, [Role::Heading, Role::Button, Role::CheckBox, Role::TextInput]);
+    assert_eq!(
+        semantics.children(Id::ROOT).next().map(|node| node.clip()),
+        Some(Rect::new(0.0, 0.0, 100.0, 100.0))
+    );
+    let button = semantics.children(Id::ROOT).nth(1).unwrap();
+    assert_eq!(semantics.children(button.id()).count(), 0);
+
+    render(&mut tree, &mut context, |ui| {
+        let mut root = ui.layout(Overlay);
+        let mut viewport = root.child().layout(Fixed(Size::new(20.0, 20.0)));
+        viewport.semantics(Semantics::new(Role::ScrollArea));
+        viewport.clip();
+        let mut inner = viewport.child().ui();
+        inner.semantics(Semantics::new(Role::Button));
+        inner.insert(Fill('b', Size::new(10.0, 10.0)));
+    });
+    let semantics = tree.semantics().unwrap();
+    let viewport = semantics.nodes().find(|node| node.role() == Role::ScrollArea).unwrap();
+    let inner = semantics.nodes().find(|node| node.role() == Role::Button).unwrap();
+    assert_eq!(inner.clip(), viewport.bounds());
+    assert_eq!(inner.visible(), Some(inner.bounds()));
+    assert_eq!(semantics.root().clip(), Rect::new(0.0, 0.0, 100.0, 100.0));
+}

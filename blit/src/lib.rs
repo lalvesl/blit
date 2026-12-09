@@ -483,7 +483,13 @@ impl<C: Context> Tree<C> {
         paint::resolve_clips(self);
         // interactions bind against this build
         interact::resolve(self);
-        self.semantics.resolve(&self.nodes, &self.placements);
+        self.semantics.resolve(
+            &self.nodes,
+            &self.placements,
+            &self.resolved_clips,
+            &self.interaction.clips,
+            self.screen,
+        );
         self.animations.retain(|animation| animation.seen);
         self.motions.retain(|state| state.seen);
         self.timers.retain(|timer| timer.seen);
