@@ -106,6 +106,7 @@ extern crate alloc;
 
 pub use self::{
     animation::{Animation, AnimationOptions, Easing, Motion, MotionProps, Spring, Tween},
+    focus::{FocusGroup, FocusScope},
     frame_store::{FrameSlice, FrameSliceBuilder, FrameStore, FrameStoreMut, HasFrameStore},
     geometry::{
         Constraints, Corners, LogicalPoint, LogicalRect, LogicalSize, PhysicalPoint, PhysicalRect, PhysicalSize, Point,
@@ -123,6 +124,7 @@ pub use self::{
 
 mod animation;
 mod arena;
+mod focus;
 mod frame_store;
 mod geometry;
 mod interact;
@@ -155,6 +157,7 @@ use self::{
     animation::{AnimationState, MotionState, Playback},
     arena::{BumpArena, BumpId},
     input::{Input, KeyInput, MouseButton, ScrollPhase, TouchPhase},
+    focus::Navigation,
     interact::InteractionState,
     internal::{
         animator::Animator,
@@ -278,6 +281,7 @@ pub struct Tree<C: Context> {
     //
     slots: Slots,
     interaction: InteractionState<C::Scalar>,
+    navigation: Navigation,
     animations: Vec<AnimationState>,
     semantics: SemanticsState<C::Scalar>,
     // the scopes made by call sites, sorted by call
@@ -333,6 +337,7 @@ impl<C: Context> Default for Tree<C> {
 
             slots: Slots::default(),
             interaction: InteractionState::default(),
+            navigation: Navigation::default(),
             animations: Vec::new(),
             semantics: SemanticsState::default(),
             scopes: Vec::new(),
@@ -383,7 +388,9 @@ impl<C: Context> Tree<C> {
         self.settle = !settling;
         self.frame_requested = false;
         // interactions update against the previous build's nodes
-        self.interaction.begin(&input, time, &self.nodes);
+        if self.interaction.begin(&input, time, &self.nodes) {
+            self.navigate(&input);
+        }
         core::mem::swap(&mut self.nodes, &mut self.old_nodes);
         core::mem::swap(&mut self.marks, &mut self.old_marks);
         core::mem::swap(&mut self.placements, &mut self.old_placements);
@@ -395,6 +402,7 @@ impl<C: Context> Tree<C> {
         self.has_clips = false;
         self.slots.begin();
         self.focus = FocusRequest::Keep;
+        self.navigation.begin();
         self.measures.clear();
         self.paints.clear();
         self.aux.clear();

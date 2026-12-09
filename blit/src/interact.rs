@@ -117,6 +117,7 @@ pub struct InteractCx<'a, T> {
     scroll: &'a mut Option<TrackedScroll>,
     focused: &'a mut Option<Id>,
     focus_taken: &'a mut bool,
+    focus_visible: bool,
     hover: Option<u32>,
     deadline: &'a mut Option<Duration>,
     input: &'a Input<T>,
@@ -157,6 +158,13 @@ impl<'a, T: Scalar> InteractCx<'a, T> {
 
     pub fn focused(&self) -> bool {
         *self.focused == Some(self.id)
+    }
+
+    /// whether this widget holds focus that arrived by keyboard, so it draws a focus ring
+    ///
+    /// a click or tap leaves it false, like `:focus-visible`
+    pub fn focused_visible(&self) -> bool {
+        self.focus_visible && self.focused()
     }
 
     /// focuses this widget unless a deeper widget took focus during this update
@@ -336,6 +344,8 @@ pub struct InteractionState<T> {
     pub focused: Option<Id>,
     // focus as the latest build saw it
     pub focus_seen: Option<Id>,
+    // whether the latest input came from the keyboard, so focus shows
+    pub focus_visible: bool,
     pub mouse_position: Option<Point<T>>,
     contacts: Vec<TrackedContact<T>>,
     next_contact: u32,
@@ -381,6 +391,7 @@ impl<T: Scalar> InteractionState<T> {
                         scroll: &mut None,
                         focused: &mut focused,
                         focus_taken: &mut true,
+                        focus_visible: false,
                         hover: None,
                         deadline: &mut self.deadline,
                         input: &Input::None,
@@ -415,7 +426,8 @@ impl<T: Scalar> InteractionState<T> {
         }
     }
 
-    pub fn begin(&mut self, input: &Input<T>, time: Duration, nodes: &[StoredNode]) {
+    /// returns whether keyboard input is left unclaimed for moving focus
+    pub fn begin(&mut self, input: &Input<T>, time: Duration, nodes: &[StoredNode]) -> bool {
         self.contacts
             .retain(|tracked| !matches!(tracked.phase, Phase::Ended | Phase::Cancelled));
         for tracked in &mut self.contacts {
@@ -446,6 +458,7 @@ impl<T: Scalar> InteractionState<T> {
                 }
                 if let Input::MouseDown { button, .. } = input {
                     let button = *button;
+                    self.focus_visible = false;
                     // a press away from any focusable widget clears focus
                     if button == MouseButton::Primary {
                         self.focused = None;
@@ -461,6 +474,7 @@ impl<T: Scalar> InteractionState<T> {
                 position,
                 phase: TouchPhase::Down,
             } => {
+                self.focus_visible = false;
                 self.press(ContactSource::Touch(id), position, time);
             }
             &Input::Touch { id, position, phase } => {
@@ -544,7 +558,8 @@ impl<T: Scalar> InteractionState<T> {
                     });
                 }
             }
-            Input::None | Input::Text(_) | Input::Key(_) | Input::Action { .. } => {}
+            Input::Key(key) => self.focus_visible |= key.pressed,
+            Input::None | Input::Text(_) | Input::Action { .. } => {}
         }
         let hover = self
             .mouse_position
@@ -576,6 +591,7 @@ impl<T: Scalar> InteractionState<T> {
                     scroll: &mut self.scroll,
                     focused: &mut self.focused,
                     focus_taken: &mut focus_taken,
+                    focus_visible: self.focus_visible,
                     hover,
                     deadline: &mut self.deadline,
                     input,
@@ -588,6 +604,7 @@ impl<T: Scalar> InteractionState<T> {
         if let Some(scroll) = &mut self.scroll {
             scroll.cancelled = None;
         }
+        !keyboard_claimed
     }
 
     pub fn contact_position(&self, id: ContactId) -> Option<Point<T>> {
@@ -710,6 +727,8 @@ pub fn resolve<C: Context>(tree: &mut Tree<C>) {
         FocusRequest::Clear => tree.interaction.focused = None,
         FocusRequest::Focus(id) => tree.interaction.focused = Some(id),
     }
+    // scopes close and open with the build, and may hand focus back or pull it in
+    tree.interaction.focused = tree.navigation.resolve(&tree.nodes, tree.interaction.focused, node);
     // focus lasts while its widget requests an interaction
     if tree.interaction.focused.is_some_and(|id| node(id).is_none()) {
         tree.interaction.focused = None;

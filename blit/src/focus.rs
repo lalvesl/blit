@@ -1,0 +1,332 @@
+//! keyboard focus order, scopes and groups
+//!
+//! nodes whose [`Semantics`] are focusable are the tab stops. [`Tree::build`] moves focus on
+//! Tab, Shift+Tab and, inside a [`FocusGroup`], the arrow keys, once the interactions had the
+//! chance to claim the key. this works while semantic collection is off
+
+use alloc::vec::Vec;
+
+use crate::*;
+
+/// what a node does to focus around its subtree, see [`Ui::focus_scope`]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum FocusScope {
+    /// Tab stays inside the subtree. focus moves in when the scope appears and returns to where it
+    /// was when the scope disappears
+    Trap,
+}
+
+/// arrow keys that move focus between the stops of a subtree, see [`Ui::focus_group`]
+///
+/// the group is a single Tab stop, which is the stop that holds focus or last held it. Home and
+/// End jump to the first and last stop
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FocusGroup {
+    /// left and right
+    Horizontal,
+    /// up and down
+    Vertical,
+    /// all four
+    Both,
+}
+
+#[derive(Clone, Copy)]
+struct Stop {
+    node: u32,
+    id: Id,
+    tab_index: i32,
+}
+
+// a node with a scope or group and the last node of its subtree
+#[derive(Clone, Copy)]
+struct Span<K> {
+    node: u32,
+    end: u32,
+    id: Id,
+    kind: K,
+}
+
+impl<K> Span<K> {
+    fn contains(&self, node: u32) -> bool {
+        self.node <= node && node <= self.end
+    }
+}
+
+struct Trap {
+    id: Id,
+    // what held focus when the scope appeared
+    restore: Option<Id>,
+}
+
+/// focus order of the latest build, and what persists between builds
+#[derive(Default)]
+pub struct Navigation {
+    stops: Vec<Stop>,
+    tab_indices: Vec<(u32, i32)>,
+    scopes: Vec<Span<FocusScope>>,
+    groups: Vec<Span<FocusGroup>>,
+    traps: Vec<Trap>,
+    // the stop each group last held focus on
+    remembered: Vec<(Id, Id)>,
+    // the innermost open trap in the latest build, as node bounds
+    active: Option<(u32, u32)>,
+}
+
+impl Navigation {
+    pub fn begin(&mut self) {
+        self.stops.clear();
+        self.tab_indices.clear();
+        self.scopes.clear();
+        self.groups.clear();
+    }
+
+    pub fn stop(&mut self, node: NodeId, id: Id) {
+        self.stops.push(Stop {
+            node: node.index() as u32,
+            id,
+            tab_index: 0,
+        });
+    }
+
+    pub fn tab_index(&mut self, node: NodeId, tab_index: i32) {
+        self.tab_indices.push((node.index() as u32, tab_index));
+    }
+
+    pub fn scope(&mut self, node: NodeId, id: Id, scope: FocusScope) {
+        self.scopes.push(Span {
+            node: node.index() as u32,
+            end: 0,
+            id,
+            kind: scope,
+        });
+    }
+
+    pub fn group(&mut self, node: NodeId, id: Id, group: FocusGroup) {
+        self.groups.push(Span {
+            node: node.index() as u32,
+            end: 0,
+            id,
+            kind: group,
+        });
+    }
+
+    /// orders what the build collected, opens and closes trap scopes and returns the focus they ask for
+    ///
+    /// `node_of` finds the node of an id that is still built
+    pub fn resolve(
+        &mut self,
+        nodes: &[StoredNode],
+        focused: Option<Id>,
+        node_of: impl Fn(Id) -> Option<usize>,
+    ) -> Option<Id> {
+        let end = |node: u32| nodes[node as usize].subtree_end;
+        // a node described twice keeps its later description
+        self.stops.sort_by_key(|stop| stop.node);
+        self.stops.dedup_by(|later, earlier| {
+            let same = later.node == earlier.node;
+            if same {
+                *earlier = *later;
+            }
+            same
+        });
+        for &(node, tab_index) in &self.tab_indices {
+            if let Ok(position) = self.stops.binary_search_by_key(&node, |stop| stop.node) {
+                self.stops[position].tab_index = tab_index;
+            }
+        }
+        fn spans<K: Copy>(spans: &mut Vec<Span<K>>, end: impl Fn(u32) -> u32) {
+            spans.sort_by_key(|span| span.node);
+            spans.dedup_by(|later, earlier| {
+                let same = later.node == earlier.node;
+                if same {
+                    *earlier = *later;
+                }
+                same
+            });
+            for span in spans {
+                span.end = end(span.node);
+            }
+        }
+        spans(&mut self.scopes, end);
+        spans(&mut self.groups, end);
+        let mut request = focused;
+        // a scope that closed hands focus back unless focus went somewhere that still exists
+        let mut restore = None;
+        let present = |scopes: &[Span<FocusScope>], id| scopes.iter().any(|scope| scope.id == id);
+        for index in (0..self.traps.len()).rev() {
+            if !present(&self.scopes, self.traps[index].id) {
+                restore = self.traps.remove(index).restore;
+            }
+        }
+        if let Some(restore) = restore
+            && focused.is_none_or(|focused| node_of(focused).is_none())
+        {
+            request = Some(restore);
+        }
+        for scope in &self.scopes {
+            if self.traps.iter().any(|trap| trap.id == scope.id) {
+                continue;
+            }
+            self.traps.push(Trap {
+                id: scope.id,
+                restore: request,
+            });
+            let inside = request
+                .and_then(&node_of)
+                .is_some_and(|node| scope.contains(node as u32));
+            if !inside {
+                let first = self.stops.iter().find(|stop| scope.contains(stop.node));
+                request = first.map(|stop| stop.id).or(request);
+            }
+        }
+        self.active = self
+            .traps
+            .last()
+            .and_then(|trap| self.scopes.iter().find(|scope| scope.id == trap.id))
+            .map(|scope| (scope.node, scope.end));
+        for index in 0..self.groups.len() {
+            let group = self.groups[index];
+            if let Some(held) =
+                request.filter(|&id| self.stops.iter().any(|stop| stop.id == id && group.contains(stop.node)))
+            {
+                match self.remembered.iter_mut().find(|(id, _)| *id == group.id) {
+                    Some(entry) => entry.1 = held,
+                    None => self.remembered.push((group.id, held)),
+                }
+            }
+        }
+        let groups = &self.groups;
+        self.remembered
+            .retain(|(group, _)| groups.iter().any(|candidate| candidate.id == *group));
+        request
+    }
+
+    // the stops of `group`, in tree order
+    fn members(&self, group: &Span<FocusGroup>) -> impl Iterator<Item = &Stop> {
+        self.stops.iter().filter(|stop| group.contains(stop.node))
+    }
+
+    // the one stop of `group` that Tab reaches, the one holding focus or last holding it
+    fn representative(&self, group: &Span<FocusGroup>, focused: Option<Id>) -> Option<Id> {
+        let held = |id: Id| self.members(group).any(|stop| stop.id == id).then_some(id);
+        focused
+            .and_then(held)
+            .or_else(|| {
+                let (_, last) = self.remembered.iter().find(|(id, _)| *id == group.id)?;
+                held(*last)
+            })
+            .or_else(|| self.members(group).next().map(|stop| stop.id))
+    }
+
+    /// the stop Tab moves to from `focused`
+    fn tab(&self, focused: Option<Id>, focused_node: Option<u32>, backward: bool) -> Option<Id> {
+        let within = |node: u32| self.active.is_none_or(|(start, end)| start <= node && node <= end);
+        let focused_node = focused_node.filter(|&node| within(node));
+        // positive indices first by index, then the rest in tree order
+        let key = |tab_index: i32, node: u32| {
+            if tab_index > 0 {
+                (0, tab_index, node)
+            } else {
+                (1, 0, node)
+            }
+        };
+        let current = focused_node.map(|node| {
+            let tab_index = self
+                .stops
+                .iter()
+                .find(|stop| Some(stop.id) == focused)
+                .map_or(0, |stop| stop.tab_index);
+            key(tab_index, node)
+        });
+        let representatives: Vec<(Span<FocusGroup>, Option<Id>)> = self
+            .groups
+            .iter()
+            .map(|group| (*group, self.representative(group, focused)))
+            .collect();
+        let candidates = self.stops.iter().filter(|stop| {
+            stop.tab_index >= 0
+                && within(stop.node)
+                && representatives
+                    .iter()
+                    .all(|(group, representative)| !group.contains(stop.node) || *representative == Some(stop.id))
+        });
+        let keyed = candidates.map(|stop| (key(stop.tab_index, stop.node), stop.id));
+        let step = match (current, backward) {
+            (Some(current), false) => keyed
+                .clone()
+                .filter(|(key, _)| *key > current)
+                .min_by_key(|(key, _)| *key),
+            (Some(current), true) => keyed
+                .clone()
+                .filter(|(key, _)| *key < current)
+                .max_by_key(|(key, _)| *key),
+            (None, _) => None,
+        };
+        step.or_else(|| {
+            if backward {
+                keyed.max_by_key(|(key, _)| *key)
+            } else {
+                keyed.min_by_key(|(key, _)| *key)
+            }
+        })
+        .map(|(_, id)| id)
+    }
+
+    /// the stop an arrow key or Home or End moves to inside the group around `focused`
+    fn arrow(&self, key: input::Key, focused: Id) -> Option<Id> {
+        use input::Key::*;
+        let stop = self.stops.iter().find(|stop| stop.id == focused)?;
+        // the innermost group, which opens last
+        let group = self.groups.iter().rev().find(|group| group.contains(stop.node))?;
+        let (horizontal, vertical) = match group.kind {
+            FocusGroup::Horizontal => (true, false),
+            FocusGroup::Vertical => (false, true),
+            FocusGroup::Both => (true, true),
+        };
+        let count = self.members(group).count();
+        let position = self.members(group).position(|member| member.id == focused)?;
+        let target = match key {
+            ArrowRight if horizontal => (position + 1) % count,
+            ArrowDown if vertical => (position + 1) % count,
+            ArrowLeft if horizontal => (position + count - 1) % count,
+            ArrowUp if vertical => (position + count - 1) % count,
+            Home => 0,
+            End => count - 1,
+            _ => return None,
+        };
+        self.members(group).nth(target).map(|member| member.id)
+    }
+}
+
+impl<C: Context> Tree<C> {
+    // moves focus for an unclaimed key
+    pub(crate) fn navigate(&mut self, input: &Input<C::Scalar>) {
+        let Input::Key(KeyInput {
+            key,
+            modifiers,
+            pressed: true,
+            ..
+        }) = *input
+        else {
+            return;
+        };
+        if modifiers.control() || modifiers.alt() || modifiers.super_key() {
+            return;
+        }
+        let focused = self.interaction.focused;
+        let target = match key {
+            input::Key::Tab => {
+                let node = focused
+                    .and_then(|id| self.slots.node(id))
+                    .map(|node| node.index() as u32);
+                self.navigation.tab(focused, node, modifiers.shift())
+            }
+            _ if modifiers.shift() => None,
+            key => focused.and_then(|focused| self.navigation.arrow(key, focused)),
+        };
+        if let Some(target) = target {
+            self.interaction.focused = Some(target);
+        }
+    }
+}

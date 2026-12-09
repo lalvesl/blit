@@ -163,10 +163,14 @@ impl<'ui, C: Context> Ui<'ui, C> {
 
     /// describes this node to assistive technology, replacing its earlier description in this build
     ///
-    /// does nothing while the tree is not collecting, see [`Tree::set_semantics`]. nodes that never call
-    /// this are transparent, their described descendants attach to the nearest described ancestor
+    /// only registers a focusable node as a tab stop while the tree is not collecting, see
+    /// [`Tree::set_semantics`]. nodes that never call this are transparent, their described descendants
+    /// attach to the nearest described ancestor
     #[inline]
     pub fn semantics(&mut self, semantics: Semantics<'_>) {
+        if semantics.focusable && !semantics.state.contains(SemanticState::DISABLED) {
+            self.tree.navigation.stop(self.node, self.id);
+        }
         if self.tree.semantics.enabled() {
             self.tree.semantics.push(self.node, self.id, semantics);
         }
@@ -284,6 +288,31 @@ impl<'ui, C: Context> Ui<'ui, C> {
     pub fn focus_moved(&self) -> bool {
         let interaction = &self.tree.interaction;
         interaction.focused != interaction.focus_seen
+    }
+
+    /// whether this node holds focus that arrived by keyboard, so it draws a focus ring
+    ///
+    /// a click or tap leaves it false, like `:focus-visible`. it reads as this build began
+    pub fn focused_visible(&self) -> bool {
+        self.focused() && self.tree.interaction.focus_visible
+    }
+
+    /// makes this node a tab stop and sets where Tab visits it, following HTML's `tabindex`
+    ///
+    /// positive indices come first in ascending order, then every other node in tree order. a negative index
+    /// takes focus when asked to but Tab skips it. only a node whose [`Semantics`] are focusable is a stop
+    pub fn tab_index(&mut self, tab_index: i32) {
+        self.tree.navigation.tab_index(self.node, tab_index);
+    }
+
+    /// sets how this node treats focus around its subtree, see [`FocusScope`]
+    pub fn focus_scope(&mut self, scope: FocusScope) {
+        self.tree.navigation.scope(self.node, self.id, scope);
+    }
+
+    /// makes the stops below this node one Tab stop that the arrow keys move within, see [`FocusGroup`]
+    pub fn focus_group(&mut self, group: FocusGroup) {
+        self.tree.navigation.group(self.node, self.id, group);
     }
 
     /// clears focus from the next build
