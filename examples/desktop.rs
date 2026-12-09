@@ -1,5 +1,5 @@
-use blit::{Axis, Constraints, Easing, LogicalRect, Sides, Size, StrSource, Tween};
-use blit_demo::{CanvasConfig, CanvasLayout, ITEMS, ItemSizing, ScrollDemo, Transition, board, select};
+use blit::{Axis, Constraints, Easing, LogicalRect, Role, Semantics, Sides, Size, StrSource, Tween};
+use blit_demo::{CanvasConfig, CanvasLayout, ITEMS, ItemSizing, ScrollDemo, Transition, board, pressable, select};
 #[cfg(not(feature = "wgpu"))]
 use blit_desktop::cpu;
 #[cfg(feature = "wgpu")]
@@ -907,7 +907,7 @@ fn split(state: &mut SplitState) -> Split<'_, f32> {
 }
 
 fn split_divider(ui: Ui<'_>, divider: SplitDivider) {
-    let active = divider.hovered || divider.active;
+    let active = divider.hovered || divider.active || divider.focus_visible;
     let marker = match divider.axis {
         Axis::Horizontal => Size::new(sz::BORDER_STRONG, sz::XXXL),
         Axis::Vertical => Size::new(sz::XXXL, sz::BORDER_STRONG),
@@ -947,7 +947,7 @@ fn draw_grip(ui: Ui<'_>, grip: ResizeGrip) {
 }
 
 fn button(mut ui: Ui<'_>, label: &str, selected: bool) -> bool {
-    let press = ui.interact(interact::press());
+    let press = pressable(&mut ui, Semantics::new(Role::Button).label(label));
     draw_button(ui, label, selected, press);
     press.clicked
 }
@@ -960,7 +960,9 @@ fn draw_button<'a>(ui: Ui<'_>, label: impl Into<StrSource<'a>>, selected: bool, 
     } else {
         &colors::BUTTON
     };
-    let border = if selected {
+    let border = if press.focus_visible {
+        Border::solid(sz::BORDER_STRONG, colors::ACCENT)
+    } else if selected {
         Border::solid(sz::BORDER, colors::ACCENT)
     } else {
         Border::gradient(sz::BORDER, LinearGradient::new(&colors::RIM).angle(90.0))
