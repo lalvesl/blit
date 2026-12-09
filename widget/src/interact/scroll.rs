@@ -1,4 +1,4 @@
-use blit::{Axis, Context, InteractCx, Phase, Point, builder};
+use blit::{Action, Axis, Context, InteractCx, Phase, Point, Scalar, builder};
 
 builder! {
     /// wheel and trackpad scrolling, keeping continuous sequences until they end
@@ -27,6 +27,8 @@ pub struct Response {
     pub delta: Point<f32>,
     /// trackpad scrolling rather than wheel steps
     pub continuous: bool,
+    /// assistive technology asked to scroll by this many viewports, positive down and right
+    pub pages: Point<f32>,
 }
 
 impl<C: Context> blit::Interact<C> for Interact {
@@ -35,6 +37,27 @@ impl<C: Context> blit::Interact<C> for Interact {
     type Response = Response;
 
     fn update(&self, active: &mut bool, cx: &mut InteractCx<'_, C::Scalar>) -> Response {
+        let pages = match cx.action() {
+            Some(Action::ScrollUp) => Point::new(0.0, -1.0),
+            Some(Action::ScrollDown) => Point::new(0.0, 1.0),
+            Some(Action::ScrollLeft) => Point::new(-1.0, 0.0),
+            Some(Action::ScrollRight) => Point::new(1.0, 0.0),
+            _ => Point::ZERO,
+        };
+        let pages = match self.axis {
+            Some(Axis::Horizontal) => Point::new(pages.x, 0.0),
+            Some(Axis::Vertical) => Point::new(0.0, pages.y),
+            None => pages,
+        };
+        Response {
+            pages,
+            ..self.wheel(active, cx)
+        }
+    }
+}
+
+impl Interact {
+    fn wheel<T: Scalar>(&self, active: &mut bool, cx: &mut InteractCx<'_, T>) -> Response {
         let held = *active;
         let Some(event) = cx.scroll() else {
             return Response {
@@ -65,6 +88,7 @@ impl<C: Context> blit::Interact<C> for Interact {
             released: held && event.phase == Phase::Ended,
             delta: event.delta,
             continuous: event.continuous,
+            pages: Point::ZERO,
         }
     }
 }

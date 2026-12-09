@@ -1,8 +1,10 @@
-use blit::{ContactId, ContactSource, InteractCx, Phase, Scalar, input::MouseButton};
+use blit::{Action, ContactId, ContactSource, InteractCx, Phase, Scalar, input::MouseButton};
 
 use crate::Context;
 
 /// clicks and press feedback
+///
+/// assistive technology clicking the widget counts as a click without a press
 ///
 /// touch movement past [`Context::SLOP`] yields to dragging
 #[derive(Clone, Copy, Debug)]
@@ -69,7 +71,7 @@ impl<C: Context> blit::Interact<C> for Interact {
             activated: active && !was_active,
             deactivated: was_active && !active,
             hovered: cx.hovered(),
-            clicked,
+            clicked: clicked || cx.action() == Some(&Action::Click),
             contact: contact_id,
         }
     }

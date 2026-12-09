@@ -1,8 +1,14 @@
+pub mod action;
 pub mod drag;
 pub mod focus;
 pub mod keyboard;
 pub mod press;
 pub mod scroll;
+
+/// reports the action assistive technology asked of this widget
+pub fn action() -> action::Interact {
+    action::Interact
+}
 
 pub fn press() -> press::Interact {
     press::Interact

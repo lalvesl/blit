@@ -1,4 +1,4 @@
-use blit::{Animation, Axis, Container, Id, Rect, Scalar, Scope, Ui};
+use blit::{Animation, Axis, Container, Id, Number, Rect, Role, Scalar, Scope, Ui};
 
 use super::{CONTENT, Goal, Request, ScrollItem, ScrollLayout, ScrollState, Scrollbar, THUMB, TRACK, animate, update};
 use crate::Context;
@@ -54,6 +54,18 @@ impl<'state, T: Scalar> Scroll<'state, T> {
                 None
             }
         };
+        let maximum = state.maximum_offset();
+        ui.semantics(super::semantics(
+            Role::ScrollArea,
+            axis,
+            state.offset > T::ZERO,
+            state.offset < maximum,
+            Some(Number::new(
+                f64::from(state.offset.to_f32()),
+                0.0,
+                f64::from(maximum.to_f32()),
+            )),
+        ));
         let offset = state.offset;
         ui.clip();
         let viewport = ui.layout(ScrollLayout {

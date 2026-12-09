@@ -219,6 +219,7 @@ impl<'a> Value<'a> {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Semantics<'a> {
     pub role: Role,
+    /// the name assistive technology announces, empty text counts as none
     pub label: Option<StrSource<'a>>,
     pub value: Option<Value<'a>>,
     pub state: SemanticState,
@@ -480,7 +481,10 @@ impl<T: Scalar> SemanticsState<T> {
 
     #[inline(never)]
     pub fn push(&mut self, node: NodeId, id: Id, semantics: Semantics<'_>) {
-        let label = semantics.label.map(|label| self.store(label));
+        let label = semantics
+            .label
+            .map(|label| self.store(label))
+            .filter(|span| span.len > 0);
         let value = semantics.value.map(|value| match value {
             Value::Text(text) => StoredValue::Text(self.store(text)),
             Value::Number(number) => StoredValue::Number(number),
