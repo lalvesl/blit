@@ -185,9 +185,13 @@ impl Mirror {
                     return;
                 };
                 let Some(new) = self.make(tag, key) else { return };
-                while let Some(child) = old.first_child() {
-                    let _ = new.append_child(&child);
+                // an input is a void element, the children of the one that goes go with it
+                if tag == Tag::Div {
+                    while let Some(child) = old.first_child() {
+                        let _ = new.append_child(&child);
+                    }
                 }
+                self.composing = false;
                 let _ = old.replace_with_with_node_1(&new);
                 self.elements.insert(id, new);
             }
@@ -252,6 +256,7 @@ impl Mirror {
             }
             Op::Remove { id } => {
                 if let Some(element) = self.elements.remove(&id) {
+                    self.composing = false;
                     element.remove();
                 }
             }
@@ -320,6 +325,7 @@ pub fn attach(host: &Shared) {
         }
     });
     listen::<Event>(&container, "focusout", host, |host, event| {
+        host.mirror.composing = false;
         if let Some(id) = host.mirror.target(&event) {
             host.mirror.plan.blurred(id);
         }
