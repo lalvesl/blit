@@ -81,7 +81,8 @@ None.
   small; full updates use `ImageData::try_validate` and never panic). `ImageLayout` in `blit-gui` holds the shared checks.
 - **Generation.** The shared `ImageHandle` counts updates, but a shared counter
   cannot tell the previous display list from the current one, so each renderer
-  copies it into `Image::generation` when painting. It is part of `Hash` and
+  copies it into `Image::generation` (an opaque `ImageGeneration`, set through the
+  hidden `Image::recorded`) when painting. It is part of `Hash` and
   `PartialEq`, which makes both damage trackers see the change. Consequence: call
   an update before painting the frame. An update after paint but before render
   is drawn in that frame but damaged one frame late: the recorded generation is
