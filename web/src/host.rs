@@ -243,6 +243,7 @@ impl Host {
             &mut self.context,
             &crate::video_dom::Env {
                 canvas: &self.canvas,
+                window: &self.window,
                 shared: &self.shared,
                 scale: self.scale,
                 pixels_per_css: self.pixels_per_css,

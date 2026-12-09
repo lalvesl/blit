@@ -2,13 +2,13 @@
 
 use std::{cell::RefCell, fmt::Write as _, rc::Weak};
 
-use blit::Size;
+use blit::{Rect, Size};
 use blit_gui::{
     image::{ImageData, ImageFit, ImageFormat, ImagePixels},
     video::{VideoHandle, VideoMode},
 };
 use wasm_bindgen::{JsCast, prelude::*};
-use web_sys::{HtmlCanvasElement, HtmlVideoElement, OffscreenCanvas, OffscreenCanvasRenderingContext2d};
+use web_sys::{HtmlCanvasElement, HtmlVideoElement, OffscreenCanvas, OffscreenCanvasRenderingContext2d, Window};
 
 use crate::{
     context::WebContext,
@@ -42,6 +42,25 @@ pub(crate) struct Entry {
     wanted: bool,
     armed: bool,
     listeners: Vec<(&'static str, Closure<dyn FnMut()>)>,
+    /// the pixels of the last frame read back, reused so a frame allocates nothing
+    buffer: Vec<u8>,
+    /// the playback time of the last frame copied
+    copied: f64,
+}
+
+impl Drop for Entry {
+    /// lets go of the element and its media so the browser can free them
+    fn drop(&mut self) {
+        let element = &self.element;
+        for (name, listener) in &self.listeners {
+            let _ = element.remove_event_listener_with_callback(name, listener.as_ref().unchecked_ref());
+        }
+        let _ = element.pause();
+        element.set_src_object(None);
+        element.remove_attribute("src").ok();
+        element.load();
+        element.remove();
+    }
 }
 
 /// reads a frame back from the element
@@ -49,27 +68,39 @@ struct Readback {
     context: OffscreenCanvasRenderingContext2d,
 }
 
-#[derive(Default)]
 pub(crate) struct Videos {
     entries: Vec<Entry>,
     next: u32,
+    /// swallows the rejection of a blocked `play()`, shared so playing does not leak a closure each time
+    ignore: Closure<dyn FnMut(JsValue)>,
+}
+
+impl Default for Videos {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            next: 0,
+            ignore: Closure::new(|_: JsValue| {}),
+        }
+    }
 }
 
 impl WebContext {
     /// shows `element` as a video of `size` pixels, returning the handle widgets and controls use
     ///
-    /// `size` is the size of the frames in [`VideoMode::Composited`], where the video is scaled to
-    /// it, and of the widget's natural size in both modes. the element is moved into the page next
-    /// to the canvas and removed when the last clone of the handle is dropped. the page sets its
-    /// source, for example `element.set_src(url)` or a stream, and the host forwards
-    /// [`VideoHandle`] controls to it. browsers only start playback with sound after a user
-    /// gesture, a muted video can start any time
+    /// `size` is the size of the frames in [`VideoMode::Composited`] and the widget's natural size in
+    /// both modes. frames are stretched to it, so give it the aspect ratio of the video, the image
+    /// cannot be resized once the element knows its real size. the element is moved into the page
+    /// next to the canvas and removed, with its media released, when the last clone of the handle is
+    /// dropped. the page sets its source, for example `element.set_src(url)` or a stream, and the
+    /// host forwards [`VideoHandle`] controls to it. browsers only start playback with sound after
+    /// a user gesture, a muted video can start any time
     pub fn create_video(&mut self, element: HtmlVideoElement, size: Size<u32>) -> VideoHandle {
         let size = Size::new(size.width.max(1), size.height.max(1));
         let black = [0x00u8, 0x00, 0x00, 0xff].repeat((size.width * size.height) as usize);
         let image = self.create_image(ImageData::new(
             ImagePixels::Owned(black.into()),
-            ImageFormat::Rgba8Premultiplied,
+            ImageFormat::Rgba8,
             size.width,
             size.height,
         ));
@@ -87,6 +118,8 @@ impl WebContext {
             wanted: false,
             armed: false,
             listeners: Vec::new(),
+            buffer: Vec::new(),
+            copied: f64::NAN,
         });
         handle
     }
@@ -95,6 +128,7 @@ impl WebContext {
 /// what [`sync`] needs from the host
 pub(crate) struct Env<'a> {
     pub canvas: &'a HtmlCanvasElement,
+    pub window: &'a Window,
     pub shared: &'a Weak<RefCell<Host>>,
     /// physical pixels per logical pixel
     pub scale: f32,
@@ -107,14 +141,8 @@ pub(crate) fn sync(context: &mut WebContext, env: &Env) {
     let placements = std::mem::take(&mut context.placements);
     context.clips.clear();
     let videos = &mut context.videos;
-    videos.entries.retain(|entry| {
-        let keep = !entry.handle.is_uniquely_owned();
-        if !keep {
-            entry.element.remove();
-        }
-        keep
-    });
-    let canvas = env.canvas.get_bounding_client_rect();
+    videos.entries.retain(|entry| !entry.handle.is_uniquely_owned());
+    let origin = origin(env);
     let to_css = f64::from(env.scale) / env.pixels_per_css;
     for index in 0..videos.entries.len() {
         let placement = placements
@@ -124,9 +152,9 @@ pub(crate) fn sync(context: &mut WebContext, env: &Env) {
         if !entry.attached {
             attach(entry, env);
         }
-        control(entry);
+        control(entry, &videos.ignore);
         let style = match placement {
-            Some(placement) if placement.mode == VideoMode::Overlay => overlay_style(placement, &canvas, to_css),
+            Some(placement) if placement.mode == VideoMode::Overlay => overlay_style(placement, origin, to_css),
             _ => HIDDEN.to_owned(),
         };
         if style != entry.style {
@@ -141,7 +169,7 @@ pub(crate) fn sync(context: &mut WebContext, env: &Env) {
         if entry.wanted && !entry.armed {
             let id = entry.id;
             if entry.element.ready_state() >= 2 {
-                copy_frame(context, id);
+                copy_frame(context, id, false);
             }
             arm(context, id, env.shared);
         }
@@ -175,7 +203,7 @@ fn attach(entry: &mut Entry, env: &Env) {
 }
 
 /// applies the controls that changed since the last frame
-fn control(entry: &mut Entry) {
+fn control(entry: &mut Entry, ignore: &Closure<dyn FnMut(JsValue)>) {
     let (handle, element) = (&entry.handle, &entry.element);
     if element.ended() && !handle.is_looping() && handle.is_playing() {
         handle.pause();
@@ -194,9 +222,7 @@ fn control(entry: &mut Entry) {
     if handle.is_playing() {
         // a promise that rejects when the browser blocks playback, the element stays paused
         if let Ok(promise) = element.play() {
-            let ignore = Closure::once(|_: JsValue| {});
-            let _ = promise.catch(&ignore);
-            ignore.forget();
+            let _ = promise.catch(ignore);
         }
     } else {
         let _ = element.pause();
@@ -215,7 +241,7 @@ fn report(entry: &Entry) {
 }
 
 /// the css that puts the element over `placement`, cut to its visible part
-fn overlay_style(placement: &Placement, canvas: &web_sys::DomRect, to_css: f64) -> String {
+fn overlay_style(placement: &Placement, origin: Origin, to_css: f64) -> String {
     let Some(clip) = placement.clip else {
         return HIDDEN.to_owned();
     };
@@ -227,9 +253,10 @@ fn overlay_style(placement: &Placement, canvas: &web_sys::DomRect, to_css: f64) 
         ImageFit::Cover => "cover",
     };
     let mut style = format!(
-        "position:fixed;margin:0;padding:0;border:0;pointer-events:none;object-fit:{fit};left:{:.3}px;top:{:.3}px;width:{:.3}px;height:{:.3}px",
-        canvas.left() + css(area.x),
-        canvas.top() + css(area.y),
+        "position:{};margin:0;padding:0;border:0;pointer-events:none;object-fit:{fit};left:{:.3}px;top:{:.3}px;width:{:.3}px;height:{:.3}px",
+        if origin.absolute { "absolute" } else { "fixed" },
+        origin.left + css(area.x),
+        origin.top + css(area.y),
         css(area.width),
         css(area.height),
     );
@@ -275,6 +302,12 @@ fn arm(context: &mut WebContext, id: u32, shared: &Weak<RefCell<Host>>) {
         return;
     };
     entry.armed = true;
+    let element: &JsValue = entry.element.as_ref();
+    let function = js_sys::Reflect::get(element, &"requestVideoFrameCallback".into())
+        .ok()
+        .and_then(|function| function.dyn_into::<js_sys::Function>().ok());
+    // an animation frame says nothing about the video, so it copies only what has moved on
+    let fallback = function.is_none();
     let shared = shared.clone();
     let callback = Closure::once_into_js(move |_: JsValue, _: JsValue| {
         let Some(host) = shared.upgrade() else { return };
@@ -288,15 +321,13 @@ fn arm(context: &mut WebContext, id: u32, shared: &Weak<RefCell<Host>>) {
             if !entry.wanted {
                 return;
             }
-            copy_frame(context, id);
+            copy_frame(context, id, fallback);
             arm(context, id, &shared);
             host.request_frame();
         }
         request(&host);
     });
-    let element: &JsValue = entry.element.as_ref();
-    let function = js_sys::Reflect::get(element, &"requestVideoFrameCallback".into()).ok();
-    match function.and_then(|function| function.dyn_into::<js_sys::Function>().ok()) {
+    match function {
         Some(function) => {
             let _ = function.call1(element, &callback);
         }
@@ -309,13 +340,18 @@ fn arm(context: &mut WebContext, id: u32, shared: &Weak<RefCell<Host>>) {
 }
 
 /// draws the current frame of the element and pushes it into the image of the handle
-fn copy_frame(context: &mut WebContext, id: u32) {
+fn copy_frame(context: &mut WebContext, id: u32, only_new: bool) {
     let WebContext { renderer, videos, .. } = context;
     let Some(entry) = videos.entries.iter_mut().find(|entry| entry.id == id) else {
         return;
     };
     let size = entry.handle.size();
     let element = &entry.element;
+    let time = element.current_time();
+    if only_new && time == entry.copied {
+        return;
+    }
+    entry.copied = time;
     let copy = match &entry.copy {
         Some(copy) => copy,
         None => {
@@ -334,13 +370,15 @@ fn copy_frame(context: &mut WebContext, id: u32) {
     let Ok(frame) = copy.context.get_image_data(0.0, 0.0, width, height) else {
         return;
     };
-    let data = ImageData::new(
-        ImagePixels::Owned(frame.data().0.into()),
-        ImageFormat::Rgba8Premultiplied,
-        size.width,
-        size.height,
-    );
-    let _ = renderer.update_image(entry.handle.image(), data);
+    let Ok(data) =
+        js_sys::Reflect::get(&frame, &"data".into()).and_then(|data| data.dyn_into::<js_sys::Uint8ClampedArray>())
+    else {
+        return;
+    };
+    entry.buffer.resize((size.width * size.height * 4) as usize, 0);
+    data.copy_to(&mut entry.buffer);
+    let region = Rect::new(0, 0, size.width, size.height);
+    let _ = renderer.update_image_region(entry.handle.image(), region, &entry.buffer, size.width as usize * 4);
 }
 
 impl Readback {
@@ -354,5 +392,56 @@ impl Readback {
             .dyn_into()
             .ok()?;
         Some(Self { context })
+    }
+}
+
+/// where logical (0, 0) is in the coordinates of the elements' style
+#[derive(Clone, Copy)]
+struct Origin {
+    left: f64,
+    top: f64,
+    /// relative to a positioned parent of the canvas, which scrolls and moves with it, rather than the viewport
+    absolute: bool,
+}
+
+/// the content box of the canvas, in the coordinates of its parent when that is positioned
+///
+/// css transforms on the canvas or its ancestors are not followed, nor is a canvas with borders
+/// or padding that differ from what its css size implies
+fn origin(env: &Env) -> Origin {
+    let rect = env.canvas.get_bounding_client_rect();
+    let style = env.window.get_computed_style(env.canvas).ok().flatten();
+    let length = |name: &str| {
+        style
+            .as_ref()
+            .and_then(|style| style.get_property_value(name).ok())
+            .and_then(|value| value.trim_end_matches("px").parse::<f64>().ok())
+            .unwrap_or(0.0)
+    };
+    let left = rect.left() + f64::from(env.canvas.client_left()) + length("padding-left");
+    let top = rect.top() + f64::from(env.canvas.client_top()) + length("padding-top");
+    let parent = env.canvas.parent_element();
+    let positioned = parent.as_ref().is_some_and(|parent| {
+        env.window
+            .get_computed_style(parent)
+            .ok()
+            .flatten()
+            .and_then(|style| style.get_property_value("position").ok())
+            .is_some_and(|position| position != "static")
+    });
+    match parent.filter(|_| positioned) {
+        Some(parent) => {
+            let bounds = parent.get_bounding_client_rect();
+            Origin {
+                left: left - bounds.left() - f64::from(parent.client_left()) + f64::from(parent.scroll_left()),
+                top: top - bounds.top() - f64::from(parent.client_top()) + f64::from(parent.scroll_top()),
+                absolute: true,
+            }
+        }
+        None => Origin {
+            left,
+            top,
+            absolute: false,
+        },
     }
 }
