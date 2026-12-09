@@ -86,7 +86,7 @@ mod tests {
         let mut context = TuiContext::new(TuiRenderer::new(RendererConfig::new().columns(8).rows(1)));
         let mut tree = Tree::default();
         let mut state = SelectableTextState::default();
-        let mut control = |character| {
+        let control = |character| {
             let mut key = KeyInput::new(Key::Character(character));
             key.modifiers = Modifiers::CONTROL;
             Input::Key(key)

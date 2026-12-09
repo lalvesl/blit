@@ -46,7 +46,46 @@ and caret movement that respects right-to-left text.
 
 ## Done when
 
-- [ ] Password field with tests (masking, copy disabled, semantics).
-- [ ] Preedit on `desktop` (winit `Ime::Preedit`) with candidate-window placement.
-- [ ] Selectable static text with tests.
-- [ ] Word navigation tests; a mixed LTR/RTL caret test.
+- [ ] Password field with tests (masking, copy disabled, semantics). Masking and copy/cut disabled are done and tested; the semantic state waits for 0006.
+- [x] Preedit on `desktop` (winit `Ime::Preedit`) with candidate-window placement. The event mapping is unit tested; the window calls were not exercised, as no display is available here.
+- [x] Selectable static text with tests.
+- [x] Word navigation tests; a mixed LTR/RTL caret test.
+
+## Implementation notes
+
+- **Password.** `TextInput::password(true)` (gui and tui) draws one `MASK` per
+  grapheme, turns copy and cut into no-ops, and maps word moves and word
+  deletes to the line ends and single deletes. `widget::text_input::Map`
+  converts offsets between the value and the drawn text, so the text system
+  queries keep working on masked text. The `PASSWORD` semantic state is not
+  wired: that happens once 0006 lands.
+- **Input mode.** `TextInput::input_mode(InputMode)` and the password flag reach
+  the host through `Ui::request_text_input` / `Tree::text_input()`, which also
+  carries the caret rect. The desktop host reads it after each build. No web or
+  mobile host exists yet to map `InputMode` to `inputmode` or a keyboard type.
+- **Preedit.** `Input::Composition { text, cursor }` replaces the composition,
+  an empty text ends it. The state keeps it until commit (`Input::Text`) and
+  the drawn text splices it in at the selection start, underlined in gui and
+  highlighted in tui. The desktop host enables the input method only while a
+  text input is focused (`set_ime_allowed`), sets `ImePurpose::Password` for
+  passwords, and calls `set_ime_cursor_area` with the caret rect.
+- **Word navigation** already existed with Ctrl (Option on macOS); Alt now also
+  works on other platforms. Tests were added.
+- **Selectable text** is `SelectableText` in `blit-gui-widget` and `blit-tui`
+  over `widget::selectable`, not `Text::selectable(true)`: `blit-gui` must not
+  depend on `blit-widget`, which owns the interactions and the clipboard. The
+  selection lives in a caller-owned `SelectableTextState`.
+- **Bidi.** Left and right arrows pick the neighboring boundary that is on that
+  side on screen (`visual_target`), falling back to the logical neighbor when a
+  neighbor is on another line. The text system already reports visual caret
+  geometry, covered by a parley test. Not done: Home/End and selection
+  collapse on a plain arrow still use the logical order, and a boundary between
+  runs of different direction has two visual positions of which only one is
+  reachable.
+
+## Remaining
+
+- Wire the `PASSWORD` semantic state after 0006.
+- Map `InputMode` and the password flag in a web or mobile host.
+- Bidi: visual Home/End, collapsing a selection toward the pressed side, and
+  both caret positions at a direction change.
