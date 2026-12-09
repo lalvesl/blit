@@ -161,6 +161,23 @@ impl<'ui, C: Context> Ui<'ui, C> {
         paint::insert_measure(self.tree, self.node, measure);
     }
 
+    /// describes this node to assistive technology, replacing its earlier description in this build
+    ///
+    /// does nothing while the tree is not collecting, see [`Tree::set_semantics`]. nodes that never call
+    /// this are transparent, their described descendants attach to the nearest described ancestor
+    #[inline]
+    pub fn semantics(&mut self, semantics: Semantics<'_>) {
+        if self.tree.semantics.enabled() {
+            self.tree.semantics.push(self.node, self.id, semantics);
+        }
+    }
+
+    /// whether the tree is collecting semantics, for skipping work that only feeds [`Self::semantics`]
+    #[inline]
+    pub fn semantics_enabled(&self) -> bool {
+        self.tree.semantics.enabled()
+    }
+
     /// refers to the node with `id`, which may be built later, and keeps its id through this build
     #[inline]
     pub fn node(&mut self, id: Id) -> NodeRef<'_, C> {

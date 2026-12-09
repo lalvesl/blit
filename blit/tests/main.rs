@@ -19,6 +19,7 @@ use blit::{
 mod animation;
 mod bump;
 mod interact;
+mod semantics;
 mod tree;
 
 type Ui<'a> = blit::Ui<'a, TestContext>;

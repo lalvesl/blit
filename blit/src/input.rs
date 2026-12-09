@@ -1,6 +1,6 @@
 use alloc::string::String;
 
-use crate::Point;
+use crate::{Action, Id, Point};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Input<T> {
@@ -38,6 +38,11 @@ pub enum Input<T> {
     },
     Text(String),
     Key(KeyInput),
+    /// assistive technology asks the node to act, see [`Semantics`](crate::Semantics)
+    Action {
+        node: Id,
+        action: Action,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
