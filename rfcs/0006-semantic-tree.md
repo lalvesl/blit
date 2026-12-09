@@ -66,7 +66,44 @@ impl<C: Context> Ui<'_, C> {
 
 ## Done when
 
-- [ ] `Semantics` API in `blit`, with tests for tree collection and diffing.
-- [ ] All widgets in `widget` and `gui/widget` describe themselves.
-- [ ] A test dumps the semantic tree of the demo and snapshots it.
-- [ ] Zero cost (no allocation per frame) when semantics are disabled.
+- [x] `Semantics` API in `blit`, with tests for tree collection and diffing.
+- [ ] All widgets in `widget` and `gui/widget` describe themselves. Scroll
+      areas and lists, split dividers, popover triggers and content and text
+      inputs do. Resize grips, scrollbar parts and list rows do not yet.
+- [ ] A test dumps the semantic tree of the demo and snapshots it. A snapshot
+      of a composed split, scroll and popover tree exists in `widget/tests`,
+      but the example apps are binaries and are not covered.
+- [x] Zero cost (no allocation per frame) when semantics are disabled.
+
+## Implementation notes
+
+- `Semantics<'a>` borrows its text; `Ui::semantics` copies it into a tree-owned
+  buffer, only while collection is on (`Tree::set_semantics`). Buffers keep
+  their capacity, so a steady frame allocates nothing with collection on or
+  off (tested with a counting allocator).
+- The root always exists as a `Window`, so every other node has a parent. A node
+  that never calls `semantics` is transparent, and describing a node twice in a
+  build keeps the later description.
+- `Tree::semantics()` returns a `SemanticTree` after `layout`: nodes in tree
+  order with bounds from the solved layout, `changed()` (added or altered nodes,
+  plus parents whose children joined or left), `removed()` ids and `focused()`.
+  A change in sibling order alone is not reported.
+- Actions are `Input::Action { node, action }`. A widget reads them with
+  `InteractCx::action()` in its interaction. Interactions must be `Copy`, so
+  the payload of `SetNumber` and `SetText` stays in `Ui::input()`;
+  `interact::action()` reports only which kind arrived.
+- `press` reports an assistive click as `clicked`, `focus` takes focus on
+  `Focus` and `Click`, and `scroll` reports `Response::pages` for the scroll
+  actions. Popover triggers handle `Click`, `Expand` and `Collapse`, split
+  dividers `Increment` and `Decrement` by `Split::step`, text inputs `SetText`.
+- Widgets with no focus interaction (split dividers, popover triggers) are not
+  marked `focusable`, since nothing would answer `Focus`. 0007 revisits this.
+- Live regions stay out of the first version.
+
+## Remaining
+
+- Describe resize grips, scrollbar parts and list rows.
+- Snapshot the example apps' trees.
+- `focusable` and `Focus` for widgets without a focus interaction (0007).
+- Bounds ignore clipping, so a node scrolled out of view reports its area
+  outside the viewport.
