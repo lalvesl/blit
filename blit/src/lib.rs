@@ -156,8 +156,8 @@ use core::{
 use self::{
     animation::{AnimationState, MotionState, Playback},
     arena::{BumpArena, BumpId},
-    input::{Input, KeyInput, MouseButton, ScrollPhase, TouchPhase},
     focus::Navigation,
+    input::{Input, KeyInput, MouseButton, ScrollPhase, TouchPhase},
     interact::InteractionState,
     internal::{
         animator::Animator,
