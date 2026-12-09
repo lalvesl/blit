@@ -23,24 +23,15 @@ pub(crate) struct Clip {
     pub radius: Corners<f32>,
 }
 
-/// the clips in force while painting, nested ones intersected
+/// the clips in force while painting
 #[derive(Debug, Default)]
 pub(crate) struct Clips {
-    stack: Vec<Option<Clip>>,
+    stack: Vec<(LogicalRect, Corners<f32>)>,
 }
 
 impl Clips {
     pub fn push(&mut self, area: LogicalRect, radius: Corners<f32>) {
-        let clip = match self.stack.last() {
-            None => Some(Clip { rect: area, radius }),
-            Some(None) => None,
-            Some(Some(parent)) => parent.rect.intersection(area).map(|rect| Clip {
-                rect,
-                // the corners of the inner clip only show where it was not cut by the outer one
-                radius: if rect == area { radius } else { parent.radius },
-            }),
-        };
-        self.stack.push(clip);
+        self.stack.push((area, radius));
     }
 
     pub fn pop(&mut self) {
@@ -51,26 +42,35 @@ impl Clips {
         self.stack.clear();
     }
 
-    /// the visible part of `area`
+    /// the visible part of `area`, `None` when it is clipped away
+    ///
+    /// a corner is rounded by the clips whose own corner is the visible one, which is where both of
+    /// its edges are the clip's edges, the largest radius wins
     pub fn visible(&self, area: LogicalRect) -> Option<Clip> {
-        match self.stack.last() {
-            None => Some(Clip {
-                rect: area,
-                radius: Corners::all(0.0),
-            }),
-            Some(clip) => {
-                let clip = (*clip)?;
-                let rect = clip.rect.intersection(area)?;
-                Some(Clip {
-                    rect,
-                    radius: if rect == clip.rect {
-                        clip.radius
-                    } else {
-                        Corners::all(0.0)
-                    },
-                })
+        let mut rect = area;
+        for (clip, _) in &self.stack {
+            rect = rect.intersection(*clip)?;
+        }
+        let (right, bottom) = (rect.x + rect.width, rect.y + rect.height);
+        let mut radius = Corners::all(0.0);
+        for (clip, corners) in &self.stack {
+            let (clip_right, clip_bottom) = (clip.x + clip.width, clip.y + clip.height);
+            let (left, top) = (clip.x == rect.x, clip.y == rect.y);
+            let (right, bottom) = (clip_right == right, clip_bottom == bottom);
+            if left && top {
+                radius.top_left = radius.top_left.max(corners.top_left);
+            }
+            if right && top {
+                radius.top_right = radius.top_right.max(corners.top_right);
+            }
+            if right && bottom {
+                radius.bottom_right = radius.bottom_right.max(corners.bottom_right);
+            }
+            if left && bottom {
+                radius.bottom_left = radius.bottom_left.max(corners.bottom_left);
             }
         }
+        Some(Clip { rect, radius })
     }
 }
 
@@ -130,6 +130,21 @@ mod tests {
         assert_eq!(cut.radius, Corners::all(0.0));
         let larger = clips.visible(LogicalRect::new(-10.0, -10.0, 200.0, 200.0)).unwrap();
         assert_eq!(larger.radius, RADIUS);
+    }
+
+    #[test]
+    fn a_video_flush_with_the_top_of_a_card_but_taller_keeps_the_card_corners() {
+        let mut clips = Clips::default();
+        clips.push(LogicalRect::new(0.0, 0.0, 100.0, 100.0), RADIUS);
+        let visible = clips.visible(LogicalRect::new(0.0, 0.0, 100.0, 200.0)).unwrap();
+        assert_eq!(visible.rect, LogicalRect::new(0.0, 0.0, 100.0, 100.0));
+        assert_eq!(visible.radius, RADIUS);
+        let wider = clips.visible(LogicalRect::new(-20.0, 0.0, 140.0, 40.0)).unwrap();
+        assert_eq!(wider.rect, LogicalRect::new(0.0, 0.0, 100.0, 40.0));
+        assert_eq!(wider.radius.top_left, 8.0);
+        assert_eq!(wider.radius.top_right, 8.0);
+        assert_eq!(wider.radius.bottom_left, 0.0);
+        assert_eq!(wider.radius.bottom_right, 0.0);
     }
 
     #[test]
