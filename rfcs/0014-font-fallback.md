@@ -40,5 +40,49 @@ also need to sit in the fallback chain rather than being selected by hand.
 
 ## Done when
 
-- [ ] Fallback configuration in `blit-text-parley`, with the `.notdef` test.
+- [x] Fallback configuration in `blit-text-parley`, with the `.notdef` test (Latin, symbols, icon font; no CJK).
 - [ ] `●`, arrows and an icon font render in the wasm demo.
+
+## Implementation notes
+
+Native text-parley, done:
+
+- `Backend::fallback(families)`: one ordered chain appended to the families of
+  every font id. `Backend::last_resort(family)`: tried after everything else.
+  The effective list for a font id is `font` families, then `fallback`, then
+  the last resort, deduplicated. These are plain parley family lists, so the
+  chain works with the `system` feature off and `fonts` holding only embedded
+  fonts (the wasm case).
+- `Backend::script_fallback(script, families)`: fontique per-script fallback
+  (`Collection::set_fallbacks`) for text of one script. Families are resolved
+  by name when called, so they must be registered first. Common characters such
+  as `●` and `→` take the script of the surrounding text, so a `Latn` entry
+  covers Latin text with symbols; a `Zyyy` entry did not match.
+- Configure before the first `rich_text` call: shaped sources are cached by
+  font id, not by chain, so changing the chain later keeps stale layouts.
+- A bundled symbols font was not added. Apps register the font they want; the
+  flake provides DejaVu Sans (minimal, 740 KB: arrows, geometric shapes,
+  check marks) as `BLIT_TEST_FALLBACK_FONT`, Font Awesome 7 Free Solid as
+  `BLIT_TEST_ICON_FONT` (private-use icon codepoints) and Noto Color Emoji as
+  `BLIT_TEST_EMOJI_FONT`.
+- The `.notdef` test counts glyph id 0 in a shaped layout. It covers Latin plus
+  symbols and arrows (mononoki lacks `●` and `✓`), an icon font codepoint, and
+  script fallback. No CJK font is in the test set: Noto CJK is tens of MB and
+  the Latin-plus-symbols case already exercises the same fallback path.
+
+Colour emoji: swash returns colour bitmaps and outlines as `Content::Color`,
+which `rasterize` already maps to `GlyphFormat::Rgba8` (a test rasterizes `😀`
+from Noto Color Emoji and checks for `Rgba8` pixels with alpha). Both renderers
+branch on `GlyphFormat::Rgba8` (`gui/cpu/src/raster/text.rs`,
+`gui/gpu/src/text.rs`) and composite the glyph as a premultiplied colour image
+instead of a coverage mask. Not verified: pixel output of that composite in
+either renderer, and a wasm run.
+
+## Remaining
+
+- Canvas text (RFC 0004, `web`): the browser falls back through the CSS
+  `font-family` list, so fonts registered through `FontFace` need to be listed
+  there. That belongs to the web crate and is not implemented here.
+- Embedded fonts and symbols in the wasm demo (second "Done when" box) depend
+  on the web crate.
+- CJK coverage test.
