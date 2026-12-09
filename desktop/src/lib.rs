@@ -11,6 +11,8 @@
 //! - `cpu` renders on the cpu with [`cpu::Backend`]
 //! - `wgpu` renders with wgpu with [`wgpu::Backend`]
 //!
+//! the default `accesskit` feature exposes the semantic tree to screen readers while one is attached
+//!
 //! # custom context
 //!
 //! wrap [`DesktopContext`] in your own struct, implement [`AsMut<DesktopContext<G>>`](AsMut) and
