@@ -1,0 +1,28 @@
+[package]
+name = "blit-image-native"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "native png, jpeg and svg image loading for blit"
+
+[features]
+default = ["png", "jpeg"]
+png = ["dep:zune-png", "dep:zune-core"]
+jpeg = ["dep:zune-jpeg", "dep:zune-core"]
+svg = ["dep:resvg"]
+
+[dependencies]
+blit.workspace = true
+blit-gui.workspace = true
+zune-png = { version = "0.5.2", optional = true }
+zune-core = { version = "0.5.4", optional = true }
+zune-jpeg = { version = "0.5.15", optional = true }
+resvg = { version = "0.51.0", default-features = false, optional = true }
+
+[dev-dependencies]
+jpeg-encoder = "0.7.1"
+png = "0.18.1"
+
+[lints]
+workspace = true

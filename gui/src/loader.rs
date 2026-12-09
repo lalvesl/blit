@@ -80,6 +80,11 @@ impl ImageTicket {
         }
     }
 
+    /// returns true when other tickets or handles still observe this load
+    pub fn is_shared(&self) -> bool {
+        Rc::strong_count(&self.0) > 1
+    }
+
     /// returns true when two tickets observe the same load
     pub fn same(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
