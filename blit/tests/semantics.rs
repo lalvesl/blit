@@ -656,3 +656,41 @@ fn swapping_two_siblings_marks_the_parent() {
     // only the parent is reported, not the reordered children
     assert_eq!(roles(&tree), [Role::List]);
 }
+
+#[test]
+fn focus_order_costs_no_allocation_in_a_steady_frame() {
+    use blit::{FocusGroup, FocusScope};
+
+    let (mut tree, mut context) = tree(Size::uniform(100.0));
+    let build = |ui: Ui<'_>| {
+        let mut column = ui.layout(Column);
+        for key in 0..30u32 {
+            let mut stop = column.child().key(Scope::ROOT, key).item(0.0).ui();
+            stop.semantics(Semantics::new(Role::Button).focusable(true));
+            stop.tab_index(if key % 7 == 0 { 1 } else { 0 });
+        }
+        column
+            .child()
+            .item(0.0)
+            .layout(Column)
+            .focus_group(FocusGroup::Vertical);
+        let mut trap = column.child().item(0.0).layout(Column);
+        trap.focus_scope(FocusScope::Trap);
+        for key in 100..125u32 {
+            let mut stop = trap.child().key(Scope::ROOT, key).item(0.0).ui();
+            stop.semantics(Semantics::new(Role::Button).focusable(true));
+        }
+    };
+    for collecting in [false, true] {
+        tree.set_semantics(collecting);
+        for _ in 0..4 {
+            render(&mut tree, &mut context, build);
+        }
+        let count = allocations(|| {
+            for _ in 0..5 {
+                render_inputs(&mut tree, &mut context, Duration::ZERO, [Input::None], build);
+            }
+        });
+        assert_eq!(count, 0, "collecting semantics: {collecting}");
+    }
+}

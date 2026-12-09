@@ -304,3 +304,149 @@ fn a_group_is_one_tab_stop_with_arrow_roving() {
     assert_eq!(key(Key::Tab, true), Some(12));
     assert_eq!(key(Key::Tab, true), Some(1));
 }
+
+#[test]
+fn clearing_focus_wins_over_a_closing_trap() {
+    let (mut tree, mut context) = tree(Size::uniform(100.0));
+    let (open, clear) = (Cell::new(true), Cell::new(false));
+    let build = |mut ui: Ui<'_>| {
+        if clear.replace(false) {
+            ui.clear_focus();
+        }
+        let mut focus = None;
+        let mut stack = ui.layout(Column);
+        stop(&mut stack, 1, STOP, &mut focus);
+        if open.get() {
+            let mut dialog = stack.child().item(0.0).layout(Column);
+            dialog.focus_scope(FocusScope::Trap);
+            stop(&mut dialog, 10, STOP, &mut focus);
+        }
+        focused_key(focus)
+    };
+    render(&mut tree, &mut context, build);
+    assert_eq!(render(&mut tree, &mut context, build), Some(10));
+    open.set(false);
+    clear.set(true);
+    render(&mut tree, &mut context, build);
+    assert_eq!(render(&mut tree, &mut context, build), None);
+}
+
+#[test]
+fn a_trap_without_stops_leaves_nothing_focused() {
+    let (mut tree, mut context) = tree(Size::uniform(100.0));
+    let open = Cell::new(false);
+    let build = |ui: Ui<'_>| {
+        let mut focus = None;
+        let mut stack = ui.layout(Column);
+        stop(&mut stack, 1, STOP, &mut focus);
+        if open.get() {
+            let mut dialog = stack.child().item(0.0).layout(Column);
+            dialog.focus_scope(FocusScope::Trap);
+        }
+        focused_key(focus)
+    };
+    render(&mut tree, &mut context, build);
+    assert_eq!(send(&mut tree, &mut context, keyboard(Key::Tab, false), build), Some(1));
+    open.set(true);
+    assert_eq!(send(&mut tree, &mut context, Input::None, build), None);
+    // nothing to reach inside, and nothing behind the trap either
+    assert_eq!(send(&mut tree, &mut context, keyboard(Key::Tab, false), build), None);
+    open.set(false);
+    assert_eq!(send(&mut tree, &mut context, Input::None, build), Some(1));
+}
+
+#[test]
+fn nested_traps_unwind_in_order() {
+    let (mut tree, mut context) = tree(Size::uniform(100.0));
+    // 0 closed, 1 outer open, 2 both open
+    let level = Cell::new(0);
+    let build = |ui: Ui<'_>| {
+        let mut focus = None;
+        let mut stack = ui.layout(Column);
+        stop(&mut stack, 1, STOP, &mut focus);
+        if level.get() >= 1 {
+            let mut outer = stack.child().item(0.0).layout(Column);
+            outer.focus_scope(FocusScope::Trap);
+            stop(&mut outer, 10, STOP, &mut focus);
+            if level.get() >= 2 {
+                let mut inner = outer.child().item(0.0).layout(Column);
+                inner.focus_scope(FocusScope::Trap);
+                stop(&mut inner, 20, STOP, &mut focus);
+            }
+        }
+        focused_key(focus)
+    };
+    let mut settle = |level_now, input| {
+        level.set(level_now);
+        send(&mut tree, &mut context, input, build)
+    };
+    settle(0, Input::None);
+    assert_eq!(settle(0, keyboard(Key::Tab, false)), Some(1));
+    assert_eq!(settle(1, Input::None), Some(10));
+    assert_eq!(settle(2, Input::None), Some(20));
+    assert_eq!(
+        settle(1, Input::None),
+        Some(10),
+        "the inner trap hands focus back to the outer"
+    );
+    assert_eq!(settle(0, Input::None), Some(1));
+    // both opening in one frame, then both closing in one frame
+    assert_eq!(settle(2, Input::None), Some(20));
+    assert_eq!(settle(0, Input::None), Some(1));
+}
+
+#[test]
+fn a_repeated_key_moves_focus_again_but_typing_shows_no_ring() {
+    let (mut tree, mut context) = tree(Size::uniform(100.0));
+    let build = |ui: Ui<'_>| {
+        let mut focus = None;
+        let mut stack = ui.layout(Column);
+        stop(&mut stack, 1, STOP, &mut focus);
+        stop(&mut stack, 2, STOP, &mut focus);
+        focus
+    };
+    render(&mut tree, &mut context, build);
+    let typing = Input::Key(KeyInput::new(Key::Character('x')));
+    assert_eq!(send(&mut tree, &mut context, typing, build), None);
+    let tab = keyboard(Key::Tab, false);
+    assert_eq!(send(&mut tree, &mut context, tab, build), Some((1, true)));
+    // the ring comes from navigating, and typing afterwards keeps it
+    assert_eq!(
+        send(
+            &mut tree,
+            &mut context,
+            Input::Key(KeyInput::new(Key::Character('x'))),
+            build
+        ),
+        Some((1, true))
+    );
+}
+
+#[test]
+fn a_later_description_can_remove_a_stop_and_semantics_collection_changes_nothing() {
+    for collecting in [false, true] {
+        let (mut tree, mut context) = tree(Size::uniform(100.0));
+        tree.set_semantics(collecting);
+        let build = |ui: Ui<'_>| {
+            let mut focus = None;
+            let mut stack = ui.layout(Column);
+            stop(&mut stack, 1, STOP, &mut focus);
+            {
+                let mut ui = stack.child().key(Scope::ROOT, 2u32).item(0.0).ui();
+                ui.semantics(Semantics::new(Role::Button).focusable(true));
+                ui.semantics(Semantics::new(Role::Button).state(blit::SemanticState::DISABLED));
+                ui.interact(Probe { claim_tab: false });
+                ui.insert(Fill('s', Size::new(10.0, 10.0)));
+            }
+            stop(&mut stack, 3, STOP, &mut focus);
+            focused_key(focus)
+        };
+        render(&mut tree, &mut context, build);
+        let mut tab = || send(&mut tree, &mut context, keyboard(Key::Tab, false), build);
+        assert_eq!(
+            [tab(), tab(), tab()],
+            [Some(1), Some(3), Some(1)],
+            "collecting: {collecting}"
+        );
+    }
+}

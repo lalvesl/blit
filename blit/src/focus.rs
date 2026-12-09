@@ -34,14 +34,18 @@ pub enum FocusGroup {
 #[derive(Clone, Copy)]
 struct Stop {
     node: u32,
+    // the order described in this build, so a later description of a node wins
+    seq: u32,
     id: Id,
     tab_index: i32,
+    focusable: bool,
 }
 
 // a node with a scope or group and the last node of its subtree
 #[derive(Clone, Copy)]
 struct Span<K> {
     node: u32,
+    seq: u32,
     end: u32,
     id: Id,
     kind: K,
@@ -81,11 +85,14 @@ impl Navigation {
         self.groups.clear();
     }
 
-    pub fn stop(&mut self, node: NodeId, id: Id) {
+    /// records a node's description, which makes it a stop only if it is focusable
+    pub fn stop(&mut self, node: NodeId, id: Id, focusable: bool) {
         self.stops.push(Stop {
             node: node.index() as u32,
+            seq: self.stops.len() as u32,
             id,
             tab_index: 0,
+            focusable,
         });
     }
 
@@ -96,6 +103,7 @@ impl Navigation {
     pub fn scope(&mut self, node: NodeId, id: Id, scope: FocusScope) {
         self.scopes.push(Span {
             node: node.index() as u32,
+            seq: self.scopes.len() as u32,
             end: 0,
             id,
             kind: scope,
@@ -105,6 +113,7 @@ impl Navigation {
     pub fn group(&mut self, node: NodeId, id: Id, group: FocusGroup) {
         self.groups.push(Span {
             node: node.index() as u32,
+            seq: self.groups.len() as u32,
             end: 0,
             id,
             kind: group,
@@ -113,16 +122,18 @@ impl Navigation {
 
     /// orders what the build collected, opens and closes trap scopes and returns the focus they ask for
     ///
+    /// `cleared` says the build asked to clear focus, which a closing scope does not undo.
     /// `node_of` finds the node of an id that is still built
     pub fn resolve(
         &mut self,
         nodes: &[StoredNode],
         focused: Option<Id>,
+        cleared: bool,
         node_of: impl Fn(Id) -> Option<usize>,
     ) -> Option<Id> {
         let end = |node: u32| nodes[node as usize].subtree_end;
         // a node described twice keeps its later description
-        self.stops.sort_by_key(|stop| stop.node);
+        self.stops.sort_unstable_by_key(|stop| (stop.node, stop.seq));
         self.stops.dedup_by(|later, earlier| {
             let same = later.node == earlier.node;
             if same {
@@ -130,13 +141,14 @@ impl Navigation {
             }
             same
         });
+        self.stops.retain(|stop| stop.focusable);
         for &(node, tab_index) in &self.tab_indices {
             if let Ok(position) = self.stops.binary_search_by_key(&node, |stop| stop.node) {
                 self.stops[position].tab_index = tab_index;
             }
         }
         fn spans<K: Copy>(spans: &mut Vec<Span<K>>, end: impl Fn(u32) -> u32) {
-            spans.sort_by_key(|span| span.node);
+            spans.sort_unstable_by_key(|span| (span.node, span.seq));
             spans.dedup_by(|later, earlier| {
                 let same = later.node == earlier.node;
                 if same {
@@ -160,6 +172,7 @@ impl Navigation {
             }
         }
         if let Some(restore) = restore
+            && !cleared
             && focused.is_none_or(|focused| node_of(focused).is_none())
         {
             request = Some(restore);
@@ -177,7 +190,8 @@ impl Navigation {
                 .is_some_and(|node| scope.contains(node as u32));
             if !inside {
                 let first = self.stops.iter().find(|stop| scope.contains(stop.node));
-                request = first.map(|stop| stop.id).or(request);
+                // a trap with nothing to focus leaves nothing focused rather than something behind it
+                request = first.map(|stop| stop.id);
             }
         }
         self.active = self
@@ -239,17 +253,13 @@ impl Navigation {
                 .map_or(0, |stop| stop.tab_index);
             key(tab_index, node)
         });
-        let representatives: Vec<(Span<FocusGroup>, Option<Id>)> = self
-            .groups
-            .iter()
-            .map(|group| (*group, self.representative(group, focused)))
-            .collect();
         let candidates = self.stops.iter().filter(|stop| {
             stop.tab_index >= 0
                 && within(stop.node)
-                && representatives
+                && self
+                    .groups
                     .iter()
-                    .all(|(group, representative)| !group.contains(stop.node) || *representative == Some(stop.id))
+                    .all(|group| !group.contains(stop.node) || self.representative(group, focused) == Some(stop.id))
         });
         let keyed = candidates.map(|stop| (key(stop.tab_index, stop.node), stop.id));
         let step = match (current, backward) {

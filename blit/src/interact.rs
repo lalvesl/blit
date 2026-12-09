@@ -558,7 +558,23 @@ impl<T: Scalar> InteractionState<T> {
                     });
                 }
             }
-            Input::Key(key) => self.focus_visible |= key.pressed,
+            Input::Key(key) => {
+                // only keys that navigate or activate bring the ring, typing does not
+                self.focus_visible |= key.pressed
+                    && matches!(
+                        key.key,
+                        input::Key::Tab
+                            | input::Key::ArrowLeft
+                            | input::Key::ArrowRight
+                            | input::Key::ArrowUp
+                            | input::Key::ArrowDown
+                            | input::Key::Home
+                            | input::Key::End
+                            | input::Key::Enter
+                            | input::Key::Escape
+                            | input::Key::Character(' ')
+                    );
+            }
             Input::None | Input::Text(_) | Input::Action { .. } => {}
         }
         let hover = self
@@ -722,13 +738,16 @@ pub fn resolve<C: Context>(tree: &mut Tree<C>) {
     }
     tree.interaction.focus_seen = tree.interaction.focused;
     // focus requested during the build applies once it resolves
+    let cleared = matches!(tree.focus, FocusRequest::Clear);
     match core::mem::replace(&mut tree.focus, FocusRequest::Keep) {
         FocusRequest::Keep => {}
         FocusRequest::Clear => tree.interaction.focused = None,
         FocusRequest::Focus(id) => tree.interaction.focused = Some(id),
     }
     // scopes close and open with the build, and may hand focus back or pull it in
-    tree.interaction.focused = tree.navigation.resolve(&tree.nodes, tree.interaction.focused, node);
+    tree.interaction.focused = tree
+        .navigation
+        .resolve(&tree.nodes, tree.interaction.focused, cleared, node);
     // focus lasts while its widget requests an interaction
     if tree.interaction.focused.is_some_and(|id| node(id).is_none()) {
         tree.interaction.focused = None;

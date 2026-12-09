@@ -163,14 +163,13 @@ impl<'ui, C: Context> Ui<'ui, C> {
 
     /// describes this node to assistive technology, replacing its earlier description in this build
     ///
-    /// only registers a focusable node as a tab stop while the tree is not collecting, see
+    /// only records whether the node is a tab stop while the tree is not collecting, see
     /// [`Tree::set_semantics`]. nodes that never call this are transparent, their described descendants
     /// attach to the nearest described ancestor
     #[inline]
     pub fn semantics(&mut self, semantics: Semantics<'_>) {
-        if semantics.focusable && !semantics.state.contains(SemanticState::DISABLED) {
-            self.tree.navigation.stop(self.node, self.id);
-        }
+        let focusable = semantics.focusable && !semantics.state.contains(SemanticState::DISABLED);
+        self.tree.navigation.stop(self.node, self.id, focusable);
         if self.tree.semantics.enabled() {
             self.tree.semantics.push(self.node, self.id, semantics);
         }
