@@ -2365,3 +2365,74 @@ fn image_updates_reject_invalid_data_and_copy_static_pixels() {
     let stored = renderer.context.images.get(other.id().into()).unwrap();
     assert!(matches!(stored.data.pixels, ImagePixels::Static(_)));
 }
+
+#[test]
+fn image_update_rejects_short_buffers_without_panicking() {
+    let mut renderer = new_renderer(VecBuffer::<Xrgb8888>::new(2, 2), renderer_config());
+    let image = renderer.create_image(ImageData::new(
+        ImagePixels::Owned([1; 16].into()),
+        ImageFormat::Rgba8,
+        2,
+        2,
+    ));
+    let short = ImageData::new(ImagePixels::Owned([2; 8].into()), ImageFormat::Rgba8, 2, 2);
+    assert_eq!(renderer.update_image(&image, short), Err(ImageError::InvalidData));
+    let mut narrow = ImageData::new(ImagePixels::Owned([2; 16].into()), ImageFormat::Rgba8, 2, 2);
+    narrow.stride_bytes = 4;
+    assert_eq!(renderer.update_image(&image, narrow), Err(ImageError::InvalidData));
+    assert_eq!(image.generation(), 0);
+    assert_eq!(
+        renderer
+            .context
+            .images
+            .get(image.id().into())
+            .unwrap()
+            .data
+            .pixels
+            .bytes(),
+        [1; 16]
+    );
+}
+
+#[test]
+fn image_region_updates_respect_the_texture_rect_origin() {
+    let mut renderer = new_renderer(VecBuffer::<Xrgb8888>::new(4, 4), renderer_config());
+    let mut data = ImageData::new(ImagePixels::Owned([0; 8].into()), ImageFormat::Luma8, 4, 4);
+    data.texture_rect = Rect {
+        x: 2,
+        y: 2,
+        width: 2,
+        height: 2,
+    };
+    data.stride_bytes = 4;
+    data.pixels = ImagePixels::Owned([0; 8].into());
+    let image = renderer.create_image(data);
+    let region = |x, y| Rect {
+        x,
+        y,
+        width: 1,
+        height: 1,
+    };
+
+    renderer.update_image_region(&image, region(3, 3), &[9], 1).unwrap();
+    renderer.update_image_region(&image, region(2, 3), &[7], 1).unwrap();
+    assert_eq!(
+        renderer
+            .context
+            .images
+            .get(image.id().into())
+            .unwrap()
+            .data
+            .pixels
+            .bytes(),
+        [0, 0, 0, 0, 7, 9, 0, 0]
+    );
+    assert_eq!(
+        renderer.update_image_region(&image, region(1, 2), &[1], 1),
+        Err(ImageError::OutOfBounds)
+    );
+    assert_eq!(
+        renderer.update_image_region(&image, region(0, 0), &[1], 1),
+        Err(ImageError::OutOfBounds)
+    );
+}

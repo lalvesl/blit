@@ -187,3 +187,37 @@ fn updates_images_in_place() {
     assert_eq!(renderer.update_image(&image, wrong_size), Err(ImageError::Mismatch));
     assert_eq!(image.generation(), 2);
 }
+
+#[test]
+fn region_updates_respect_the_texture_rect_origin() {
+    let Some(target) = Target::new() else {
+        return;
+    };
+    let mut renderer = target.renderer();
+    let mut data = ImageData::new(ImagePixels::Owned([10; 8].into()), ImageFormat::Luma8, SIZE, SIZE);
+    data.texture_rect = Rect {
+        x: 2,
+        y: 2,
+        width: 2,
+        height: 2,
+    };
+    let image = renderer.create_image(data);
+    let region = |x, y| Rect {
+        x,
+        y,
+        width: 1,
+        height: 1,
+    };
+    renderer.update_image_region(&image, region(3, 3), &[200], 1).unwrap();
+    renderer.update_image_region(&image, region(2, 3), &[100], 1).unwrap();
+    assert_eq!(
+        renderer.update_image_region(&image, region(1, 2), &[1], 1),
+        Err(ImageError::OutOfBounds)
+    );
+    let pixels = target.render(&mut renderer, &[&Image::new(&image)]);
+    let at = |x: usize, y: usize| pixels[y * SIZE as usize + x];
+    assert_eq!(at(3, 3), [200, 200, 200, 255]);
+    assert_eq!(at(2, 3), [100, 100, 100, 255]);
+    assert_eq!(at(2, 2), [10, 10, 10, 255]);
+    assert_eq!(at(3, 2), [10, 10, 10, 255]);
+}
