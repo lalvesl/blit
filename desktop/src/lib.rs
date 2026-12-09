@@ -25,13 +25,16 @@ pub use winit;
 pub use self::{
     context::DesktopContext,
     event_loop::{Session, run},
+    zoom::ZoomControls,
 };
+pub use blit_gui::scale::Scales;
 
 mod clipboard;
 mod context;
 #[cfg(feature = "cpu")]
 pub mod cpu;
 mod event_loop;
+mod zoom;
 #[cfg(feature = "wgpu")]
 pub mod wgpu;
 

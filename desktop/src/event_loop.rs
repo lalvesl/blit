@@ -8,6 +8,7 @@ use blit::{
     input::{Input, Key, KeyInput, Modifiers, MouseButton, ScrollPhase},
 };
 use blit_executor::LocalExecutor;
+use blit_gui::scale::Scales;
 use blit_profile::StageId;
 use winit::{
     application::ApplicationHandler,
@@ -82,7 +83,9 @@ impl<A: Application> Session<A> {
                     });
                     let (app, mut context) = init(input, executor.root(), window.clone())?;
                     let desktop = context.as_mut();
-                    desktop.graphics.set_scale(window.scale_factor() as f32);
+                    let scales = desktop.scales.sanitized(SCALE_MIN, SCALE_MAX);
+                    desktop.scales = scales;
+                    apply_scales(&mut desktop.graphics, window.scale_factor() as f32, scales);
                     let stages = Stages {
                         build: desktop.profiler.register("build"),
                         layout: desktop.profiler.register("layout"),
@@ -97,7 +100,7 @@ impl<A: Application> Session<A> {
                         tree: Tree::default(),
                         proxy,
                         window,
-                        ui_scale: 1.0,
+                        applied: scales,
                         render_deferred: false,
                         occluded: false,
                         inputs: Vec::new(),
@@ -185,7 +188,7 @@ struct Runner<A: Application> {
     tree: Tree<A::Context>,
     proxy: WinitEventLoopProxy<Event<A::Input>>,
     window: Arc<Window>,
-    ui_scale: f32,
+    applied: Scales,
     render_deferred: bool,
     occluded: bool,
     inputs: Vec<Input<f32>>,
@@ -204,7 +207,20 @@ struct Stages {
 
 impl<A: Application> Runner<A> {
     fn scale(&self) -> f32 {
-        self.window.scale_factor() as f32 * self.ui_scale
+        self.applied.physical(self.window.scale_factor() as f32)
+    }
+
+    /// applies scales set on the context and requests a frame when they changed
+    fn sync_scales(&mut self) {
+        let desktop = self.context.as_mut();
+        let scales = desktop.scales.sanitized(SCALE_MIN, SCALE_MAX);
+        desktop.scales = scales;
+        if scales != self.applied {
+            self.applied = scales;
+            apply_scales(&mut desktop.graphics, self.window.scale_factor() as f32, scales);
+            self.tree.request_frame();
+            self.window.request_redraw();
+        }
     }
 
     fn resize(&mut self, size: PhysicalSize<u32>) -> Result<(), RunError> {
@@ -289,6 +305,7 @@ impl<A: Application> Runner<A> {
         {
             return;
         }
+        self.sync_scales();
         let scale = self.scale();
         let info = FrameInfo::new(Size::new(size.width as f32 / scale, size.height as f32 / scale));
         let no_input = self.inputs.is_empty().then_some(Input::None);
@@ -394,10 +411,7 @@ impl<A: Application> ApplicationHandler<Event<A::Input>> for Runner<A> {
                 }
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
-                self.context
-                    .as_mut()
-                    .graphics
-                    .set_scale(scale_factor as f32 * self.ui_scale);
+                apply_scales(&mut self.context.as_mut().graphics, scale_factor as f32, self.applied);
                 let size = self.window.inner_size();
                 if let Err(error) = self.resize(size) {
                     self.fail(event_loop, error);
@@ -545,16 +559,11 @@ impl<A: Application> ApplicationHandler<Event<A::Input>> for Runner<A> {
                     _ => None,
                 };
                 if let Some(key) = key {
-                    if event.state == ElementState::Pressed && self.modifiers.control() {
-                        let scale = match key {
-                            Key::Character('+') | Key::Character('=') => Some(self.ui_scale + 0.25),
-                            Key::Character('-') => Some(self.ui_scale - 0.25),
-                            _ => None,
-                        };
-                        if let Some(scale) = scale {
-                            self.ui_scale = scale.clamp(0.5, 4.0);
-                            let scale = self.scale();
-                            self.context.as_mut().graphics.set_scale(scale);
+                    if event.state == ElementState::Pressed {
+                        let desktop = self.context.as_mut();
+                        if let Some(scales) = desktop.zoom_controls.apply(desktop.scales, key, self.modifiers) {
+                            desktop.scales = scales;
+                            self.sync_scales();
                         }
                     }
                     self.push_input(Input::Key(KeyInput {
@@ -616,9 +625,40 @@ impl<A: Application> ApplicationHandler<Event<A::Input>> for Runner<A> {
     }
 }
 
+const SCALE_MIN: f32 = 0.25;
+const SCALE_MAX: f32 = 8.0;
+
+fn apply_scales<G: GraphicsBackend>(graphics: &mut G, os_scale: f32, scales: Scales) {
+    graphics.set_scale(scales.physical(os_scale));
+    graphics.text().set_text_scale(scales.text);
+}
+
 fn logical_position(position: PhysicalPosition<f64>, scale_factor: f32) -> LogicalPoint {
     LogicalPoint {
         x: (position.x / scale_factor as f64) as f32,
         y: (position.y / scale_factor as f64) as f32,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pointer_positions_divide_by_the_os_scale_times_zoom() {
+        let physical = PhysicalPosition::new(300.0, 150.0);
+        for (os, zoom, expected) in [
+            (1.0, 1.0, (300.0, 150.0)),
+            (2.0, 1.5, (100.0, 50.0)),
+            (1.5, 0.5, (400.0, 200.0)),
+        ] {
+            let scale = Scales::new(zoom, 3.0).physical(os);
+            let logical = logical_position(physical, scale);
+            assert_eq!((logical.x, logical.y), expected, "{os} {zoom}");
+            // the text scale never changes pointer coordinates
+            assert_eq!(logical_position(physical, Scales::new(zoom, 1.0).physical(os)), logical);
+            // painting multiplies by the same scale so a click lands on the pixel it hit
+            assert_eq!((logical.x * scale, logical.y * scale), (300.0, 150.0));
+        }
     }
 }

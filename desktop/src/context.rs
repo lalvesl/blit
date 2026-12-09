@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
 use blit::{LogicalRect, Paint};
-use blit_gui::text::TextSystem;
+use blit_gui::{scale::Scales, text::TextSystem};
 use blit_profile::FrameProfiler;
 use winit::window::Window;
 
-use crate::{GraphicsBackend, clipboard::Clipboard};
+use crate::{GraphicsBackend, ZoomControls, clipboard::Clipboard};
 
 pub struct DesktopContext<G> {
     pub profiler: FrameProfiler,
@@ -14,6 +14,11 @@ pub struct DesktopContext<G> {
     /// set by the window close request or by the app to exit after the frame
     /// clear inside [`Application::build`](crate::Application::build) to cancel closing
     pub quit: bool,
+    /// zoom and text scale applied before the next frame
+    /// zoom multiplies the window scale factor and text scale multiplies every font size
+    pub scales: Scales,
+    /// keyboard bindings that change the zoom
+    pub zoom_controls: ZoomControls,
     pub(crate) clipboard: Option<Clipboard>,
     pub(crate) paste_requested: bool,
     pub(crate) pending_paste: Option<String>,
@@ -27,6 +32,8 @@ impl<G: GraphicsBackend> DesktopContext<G> {
             graphics,
             window,
             quit: false,
+            scales: Scales::IDENTITY,
+            zoom_controls: ZoomControls::DEFAULT,
             clipboard,
             paste_requested: false,
             pending_paste: None,
