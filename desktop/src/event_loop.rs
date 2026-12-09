@@ -222,7 +222,11 @@ impl<A: Application> Session<A> {
             runner: None,
             error: None,
         };
-        let status = event_loop.pump_app_events(Some(Duration::ZERO), &mut bootstrap);
+        let mut status = event_loop.pump_app_events(Some(Duration::ZERO), &mut bootstrap);
+        // android delivers the first resume once the native window exists, which is after the first pump
+        while bootstrap.runner.is_none() && bootstrap.error.is_none() && matches!(status, PumpStatus::Continue) {
+            status = event_loop.pump_app_events(Some(Duration::from_millis(50)), &mut bootstrap);
+        }
         if let Some(error) = bootstrap.error.take() {
             return Err(error);
         }
