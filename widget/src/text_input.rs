@@ -162,6 +162,8 @@ pub struct Response {
     pub changed: bool,
     pub submitted: bool,
     pub focused: bool,
+    /// focus arrived by keyboard, so the input draws a focus ring
+    pub focus_visible: bool,
 }
 
 /// drives text input interactions, scrolling, and line navigation against backend text queries
@@ -178,7 +180,7 @@ pub fn drive<C: Context + Clipboard, R: Copy>(
     mut offset_at: impl FnMut(&mut C, R, Rect<C::Scalar>, Point<C::Scalar>, Point<C::Scalar>) -> usize,
     mut caret_rect: impl FnMut(&mut C, R, Rect<C::Scalar>, Point<C::Scalar>, usize, bool) -> Rect<C::Scalar>,
 ) -> (Response, R) {
-    let press = ui.interact(interact::press());
+    let press = ui.interact(interact::press().keyboard(false));
     let focus = ui.interact(interact::focus());
     let drag = ui.interact(if multiline {
         interact::drag()
@@ -223,6 +225,7 @@ pub fn drive<C: Context + Clipboard, R: Copy>(
         response.changed = true;
     }
     response.focused = focused;
+    response.focus_visible = focused && ui.focused_visible();
     let run = text_run(ui.context_mut(), &state.value);
     if let Some(area) = ui.area().map(|area| area.inset(padding)) {
         let one = C::Scalar::from_f32(1.0);

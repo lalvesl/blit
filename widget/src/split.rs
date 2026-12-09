@@ -1,5 +1,7 @@
 use blit::{
-    Action, Actions, Axis, Container, LayoutCx, Number, Role, Scalar, Scope, SemanticState, Semantics, Ui, Value,
+    Action, Actions, Axis, Container, KeyboardEvent, LayoutCx, Number, Role, Scalar, Scope, SemanticState, Semantics,
+    Ui, Value,
+    input::{Key, KeyInput},
 };
 
 use crate::{Context, interact};
@@ -11,7 +13,7 @@ blit::builder! {
         divider_extent: T = T::from_f32(1.0),
         minimum_first: T = T::ZERO,
         minimum_second: T = T::ZERO,
-        /// how far assistive technology moves the divider each time it asks to increment or decrement it
+        /// how far assistive technology and the arrow keys move the divider each time
         step: T = T::from_f32(10.0),
     }
 }
@@ -23,6 +25,10 @@ pub struct SplitDivider {
     pub hovered: bool,
     /// pressed or being dragged
     pub active: bool,
+    /// holds keyboard focus
+    pub focused: bool,
+    /// holds focus that arrived by keyboard, so it draws a focus ring
+    pub focus_visible: bool,
 }
 
 blit::builder! {
@@ -43,10 +49,12 @@ impl<T: Scalar> Split<'_, T> {
         let axis = self.axis;
         let scope = ui.scope();
         let divider_id = ui.resolve(scope, DIVIDER);
-        let (press, drag, action) = {
+        let (press, drag, action, nudge) = {
             let mut part = ui.node(divider_id);
             let (press, drag) = (part.interact(interact::press()), part.interact(interact::drag()));
-            (press, drag, part.action().cloned())
+            part.interact(interact::focus());
+            let nudge = part.interact(interact::keyboard(move |event| nudge(axis, event)).require_focus(true));
+            (press, drag, part.action().cloned(), nudge)
         };
         let first_id = ui.resolve(scope, FIRST);
         let measured = ui.node(first_id).area().map(|area| axis.extent(area.size()));
@@ -57,6 +65,11 @@ impl<T: Scalar> Split<'_, T> {
         let delta = match action {
             Some(Action::Increment) => delta + self.step,
             Some(Action::Decrement) => delta - self.step,
+            _ => delta,
+        };
+        let delta = match nudge {
+            Some(Nudge::Less) => delta - self.step,
+            Some(Nudge::More) => delta + self.step,
             _ => delta,
         };
         if let Some(Action::SetNumber(first)) = action {
@@ -75,6 +88,11 @@ impl<T: Scalar> Split<'_, T> {
                 f64::from(last.to_f32()),
             )
         });
+        match (nudge, value) {
+            (Some(Nudge::Start), _) => state.extent = Some(self.minimum_first.max(T::ZERO)),
+            (Some(Nudge::End), Some(value)) => state.extent = Some(T::from_f32(value.max as f32)),
+            _ => {}
+        }
         let panes = ui.layout(Layout {
             axis,
             divider_extent: self.divider_extent,
@@ -89,6 +107,8 @@ impl<T: Scalar> Split<'_, T> {
                 axis,
                 hovered: press.hovered,
                 active: press.active || drag.active,
+                focused: press.focused,
+                focus_visible: press.focus_visible,
             },
             value,
         })
@@ -122,7 +142,8 @@ impl<'a, C: Context> SplitSeparator<'a, C> {
                 Axis::Horizontal => SemanticState::VERTICAL,
                 Axis::Vertical => SemanticState::HORIZONTAL,
             })
-            .actions(Actions::INCREMENT | Actions::DECREMENT | Actions::SET_VALUE);
+            .actions(Actions::FOCUS | Actions::INCREMENT | Actions::DECREMENT | Actions::SET_VALUE)
+            .focusable(true);
         if let Some(number) = self.value {
             semantics = semantics.value(Value::Number(number));
         }
@@ -221,4 +242,35 @@ impl<T: Scalar> Layout<T> {
         }
         .min(available)
     }
+}
+
+// what a key does to the divider
+#[derive(Clone, Copy)]
+enum Nudge {
+    Less,
+    More,
+    Start,
+    End,
+}
+
+fn nudge(axis: Axis, event: KeyboardEvent<'_>) -> Option<Nudge> {
+    let KeyboardEvent::Key(KeyInput {
+        key,
+        pressed: true,
+        modifiers,
+        ..
+    }) = event
+    else {
+        return None;
+    };
+    if modifiers.control() || modifiers.alt() || modifiers.super_key() {
+        return None;
+    }
+    Some(match (axis, key) {
+        (Axis::Horizontal, Key::ArrowLeft) | (Axis::Vertical, Key::ArrowUp) => Nudge::Less,
+        (Axis::Horizontal, Key::ArrowRight) | (Axis::Vertical, Key::ArrowDown) => Nudge::More,
+        (_, Key::Home) => Nudge::Start,
+        (_, Key::End) => Nudge::End,
+        _ => return None,
+    })
 }
