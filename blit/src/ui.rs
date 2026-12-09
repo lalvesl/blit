@@ -657,16 +657,14 @@ fn animate_target<C: Context>(
     let state = AnimationState::update(&mut tree.animations, call, initial);
     match &mut state.playback {
         Playback::Target(animator) => {
-            animator.reduced = reduced;
             animator
-                .advance([target], [true], animation, options, tree.time, true)
+                .advance([target], [true], animation, options, tree.time, reduced, true)
                 .0[0]
         }
         Playback::Loop { value, .. } => {
             let mut animator = Animator::new([*value], Animation::default());
-            animator.reduced = reduced;
             let value = animator
-                .advance([target], [true], animation, options, tree.time, true)
+                .advance([target], [true], animation, options, tree.time, reduced, true)
                 .0[0];
             state.playback = Playback::Target(animator);
             value

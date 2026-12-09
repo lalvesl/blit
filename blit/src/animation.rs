@@ -45,7 +45,7 @@ builder! {
         /// starts from rest unless `velocity` is set
         /// ignored by zero duration animations
         delay: f32 = 0.0,
-        /// keeps animating when the user prefers reduced motion
+        /// keeps animating when the user prefers reduced motion, which otherwise skips the delay too
         essential: bool = false,
     }
 }
@@ -97,7 +97,7 @@ builder! {
         /// seconds to hold the current layout before moving toward a new one from rest
         /// ignored by zero duration animations
         delay: f32 = 0.0,
-        /// keeps animating when the user prefers reduced motion
+        /// keeps animating when the user prefers reduced motion, which otherwise skips the delay too
         essential: bool = false,
         /// while moving to a new parent or anchor, paints above everything under this target,
         /// which is ignored unless it was built before the node
@@ -403,7 +403,6 @@ impl<T: Scalar> MotionState<T> {
             delay: config.delay,
             essential: config.essential,
         };
-        self.animator.reduced = reduced;
         if !self.initialized || (resized && !config.properties.intersects(MotionProps::RESIZE)) {
             if commit {
                 self.animator = Animator::new(targets, config.animation);
@@ -418,6 +417,7 @@ impl<T: Scalar> MotionState<T> {
             config.animation,
             options,
             now,
+            reduced,
             commit,
         );
         for (i, value) in values.iter_mut().enumerate().skip(2) {

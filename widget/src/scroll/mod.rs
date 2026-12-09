@@ -501,7 +501,15 @@ fn animate<C: Context>(
     let animator = request
         .animator
         .get_or_insert_with(|| Animator::new([state.offset], Animation::default()));
-    animator.advance([goal], [true], animation, AnimationOptions::default(), ui.time(), true);
+    animator.advance(
+        [goal],
+        [true],
+        animation,
+        AnimationOptions::default(),
+        ui.time(),
+        ui.preferences().reduced_motion,
+        true,
+    );
     let offset = animator.clamp(0, C::Scalar::ZERO, maximum, ui.time());
     if animator.is_active() {
         state.offset = offset;

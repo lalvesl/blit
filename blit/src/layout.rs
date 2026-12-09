@@ -601,7 +601,14 @@ pub fn resolve<C: Context>(
             Ok(index) => &mut tree.motions[index],
             Err(_) => &mut initial,
         };
-        let (values, animated) = state.advance(tree.placements[node.index()], config, tree.time, tree.resized, tree.preferences.reduced_motion, commit);
+        let (values, animated) = state.advance(
+            tree.placements[node.index()],
+            config,
+            tree.time,
+            tree.resized,
+            tree.preferences.reduced_motion,
+            commit,
+        );
         if commit {
             state.node = node;
             state.properties = config.properties;
