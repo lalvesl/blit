@@ -21,6 +21,7 @@ const SIZE_BUCKET: u32 = 16;
 
 const MAX_WORKERS: usize = 4;
 
+type Decoder = Arc<dyn Fn(Owned, SizeHint) -> Result<Decoded, LoadError> + Send + Sync>;
 type Waker = Arc<dyn Fn() + Send + Sync>;
 type Finished = (u64, Result<Decoded, LoadError>);
 
@@ -94,21 +95,28 @@ impl Default for Loader {
 
 impl Loader {
     pub fn new(waker: impl Fn() + Send + Sync + 'static) -> Self {
-        let waker: Waker = Arc::new(waker);
+        let workers = thread::available_parallelism().map_or(1, usize::from).min(MAX_WORKERS);
+        Self::with_decoder(workers, Arc::new(waker), Arc::new(run))
+    }
+
+    fn with_decoder(workers: usize, waker: Waker, decoder: Decoder) -> Self {
         let (jobs, queue) = channel::<Job>();
         let (results, finished) = channel();
         let queue = Arc::new(Mutex::new(queue));
-        let workers = thread::available_parallelism().map_or(1, usize::from).min(MAX_WORKERS);
         for _ in 0..workers {
-            let (queue, results, waker) = (queue.clone(), results.clone(), waker.clone());
+            let (queue, results, waker, decoder) = (queue.clone(), results.clone(), waker.clone(), decoder.clone());
             thread::spawn(move || {
-                // the lock is released before decoding, only the wait for a job holds it
-                while let Ok(job) = queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).recv() {
-                    let result = run(job.source, job.hint);
+                loop {
+                    // the guard is a temporary of this statement, so only the wait for a job holds the lock
+                    let job = queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).recv();
+                    let Ok(job) = job else {
+                        return;
+                    };
+                    let result = decoder(job.source, job.hint);
                     if results.send((job.id, result)).is_err() {
                         return;
                     }
-                    waker();
+                    let _ = catch_unwind(AssertUnwindSafe(|| waker()));
                 }
             });
         }
@@ -146,20 +154,26 @@ impl Loader {
             .map(|size| Size::new(bucket(size.width), bucket(size.height)))
     }
 
-    fn find(&self, source: &ImageSource, size: Option<Size<u32>>) -> Option<usize> {
+    /// finds a cache entry, returning the content hash too when it had to be computed
+    fn find(&self, source: &ImageSource, size: Option<Size<u32>>) -> (Option<usize>, Option<u64>) {
         if let Some(found) = self.cache.iter().position(|entry| entry.is(source, size)) {
-            return Some(found);
+            return (Some(found), None);
         }
-        let hash = match source {
-            ImageSource::Bytes(bytes) => {
-                let mut hasher = DefaultHasher::new();
-                bytes.hash(&mut hasher);
-                hasher.finish()
-            }
-            ImageSource::Url(_) => 0,
-        };
-        self.cache.iter().position(|entry| entry.matches(source, hash, size))
+        let hash = content_hash(source);
+        (
+            self.cache.iter().position(|entry| entry.matches(source, hash, size)),
+            Some(hash),
+        )
     }
+}
+
+/// hashes the bytes of a byte source; urls have no content
+fn content_hash(source: &ImageSource) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    if let ImageSource::Bytes(bytes) = source {
+        bytes.hash(&mut hasher);
+    }
+    hasher.finish()
 }
 
 fn run(source: Owned, hint: SizeHint) -> Result<Decoded, LoadError> {
@@ -177,7 +191,8 @@ pub(crate) fn guarded(work: impl FnOnce() -> Result<Decoded, LoadError>) -> Resu
 impl ImageLoader for Loader {
     fn load(&mut self, source: ImageSource, hint: SizeHint) -> ImageTicket {
         let size = Self::size_key(&source, hint);
-        if let Some(found) = self.find(&source, size) {
+        let (found, hash) = self.find(&source, size);
+        if let Some(found) = found {
             let ticket = &self.cache[found].ticket;
             if !matches!(ticket.state(), LoadState::Failed(_)) {
                 return ticket.clone();
@@ -193,9 +208,8 @@ impl ImageLoader for Loader {
         };
         let (owned, source) = match source {
             ImageSource::Bytes(bytes) => {
-                let mut hasher = DefaultHasher::new();
-                bytes.hash(&mut hasher);
-                (Owned::Bytes(bytes.to_vec()), Source::Bytes(bytes, hasher.finish()))
+                let hash = hash.unwrap_or_else(|| content_hash(&ImageSource::Bytes(bytes.clone())));
+                (Owned::Bytes(bytes.to_vec()), Source::Bytes(bytes, hash))
             }
             ImageSource::Url(url) => (Owned::Path(url.clone()), Source::Url(url)),
         };
@@ -235,6 +249,40 @@ impl ImageLoader for Loader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workers_decode_in_parallel() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let running = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let decoder: Decoder = {
+            let (running, peak) = (running.clone(), peak.clone());
+            Arc::new(move |_, _| {
+                peak.fetch_max(running.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                // stay busy until another worker is busy too, or give up
+                for _ in 0..200 {
+                    if running.load(Ordering::SeqCst) >= 2 {
+                        break;
+                    }
+                    thread::sleep(std::time::Duration::from_millis(10));
+                }
+                running.fetch_sub(1, Ordering::SeqCst);
+                Err(LoadError::Invalid)
+            })
+        };
+        let mut loader = Loader::with_decoder(2, Arc::new(|| {}), decoder);
+        for index in 0..2u8 {
+            loader.load(ImageSource::Bytes(vec![index].into()), SizeHint::default());
+        }
+        for _ in 0..500 {
+            if running.load(Ordering::SeqCst) == 0 && peak.load(Ordering::SeqCst) > 0 {
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(peak.load(Ordering::SeqCst), 2);
+    }
 
     #[test]
     fn a_panicking_decoder_becomes_a_failure() {
