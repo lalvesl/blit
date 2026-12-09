@@ -27,5 +27,6 @@ the stacked-branch workflow.
 | 0013 | [System preferences](0013-system-preferences.md) | `feat/system-preferences` | PLANNED |
 | 0014 | [Font fallback](0014-font-fallback.md)  | `feat/font-fallback`      | PLANNED |
 | 0015 | [wgpu `render_into`](0015-wgpu-render-into.md) | `feat/wgpu-render-into` | PLANNED |
+| 0016 | [Nix test apps](0016-nix-test-apps.md) | `feat/nix-test-apps`      | PLANNED |
 
-Links to 0002–0015 resolve once each branch is merged.
+Links to 0002–0016 resolve once each branch is merged.
