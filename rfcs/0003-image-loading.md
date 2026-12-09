@@ -71,8 +71,66 @@ and need no loader at all. Recommended for UI icon sets.
 
 ## Done when
 
-- [ ] `ImageLoader` trait in `gui`, native implementation crate.
-- [ ] Web implementation in `blit-web` (lands with or after 0004).
-- [ ] SVG → path build helper with a test icon set.
-- [ ] Example: PNG, JPEG, an SVG at two zoom levels, and a path icon.
-- [ ] wasm size of the example measured with and without the native decoders.
+- [x] `ImageLoader` trait in `gui`, native implementation crate.
+- [ ] Web implementation in `blit-web` (lands with or after 0004; not part of this branch).
+- [x] SVG → path build helper with a test icon set.
+- [x] Example: PNG, JPEG, an SVG at two zoom levels, and a path icon.
+- [ ] wasm size of the example measured with and without the native decoders (skipped: the native crate is for desktop; the web build uses the browser decoder, so there is nothing to compare until 0004).
+
+## Implementation notes
+
+- **The design block above changed.** `load` returns an `ImageTicket`, not an
+  `ImageHandle`, and `poll` takes `&mut dyn ImageSink`. Reason: an
+  `ImageHandle` has a fixed size and 0002 makes a size change a new handle, not
+  an update. A decode only knows its size when it finishes, so a placeholder
+  handle could never be updated into the real image (`ImageError::Mismatch`),
+  and guessing a size from a hint is wrong for PNG and JPEG. Rejected:
+  placeholder handle with a mutable size (breaks 0002's rule that the handle
+  owns the texture size and the renderer's damage and atlas logic), and making
+  `ImageHandle` itself an indirection (every `Image` hash and patch would
+  have to resolve it each frame). The ticket is the indirection instead: a
+  shared cell, `Pending` then `Ready(ImageHandle)` or `Failed(LoadError)`.
+  Apps draw nothing (or their own placeholder) until `ticket.handle()` is
+  `Some`. Consequently the sink only needs `create_image`; `update_image` is
+  not used by the loader. It stays useful for animated sources later.
+- **Sink.** `blit_gui::loader::ImageSink` is implemented by the CPU and wgpu
+  `Renderer`s and, because the orphan rule forbids a blanket impl, by the
+  `blit_desktop::GraphicsSink` adapter around any `GraphicsBackend`. `no_std`
+  is kept: `gui` only gained the traits and `ImageTicket` (`Rc<RefCell<_>>`).
+- **Native loader** (`gui/image-native`, package `blit-image-native`): one
+  worker thread per load, results over an `mpsc` channel, `poll` creates the
+  images on the caller's thread. PNG decodes to `Luma8`, `Rgb8` or `Rgba8`
+  (straight alpha; gray+alpha is expanded, 16-bit is cut to 8); JPEG to `Rgb8`;
+  SVG to `Rgba8Premultiplied`. `ImageSource::Url` is a file path here. Features:
+  `png`, `jpeg` (default), `svg` (off by default; the workspace example enables
+  it so the tests cover it). Format is detected by content, not extension.
+- **SVG** is scaled to fit inside `SizeHint::physical`, keeping aspect ratio
+  (no hint: natural size), capped at 8192 px on the long side. No fonts are
+  loaded, so `<text>` is not drawn. Re-rasterise on a zoom or scale change by
+  loading again with the new physical size.
+- **Cache** keys `(source, size)`: bytes by content hash and length, urls by
+  string; the size is part of the key only for SVG, so a PNG loaded with any
+  hint returns the same ticket. Entries are kept until `Loader::trim()`, which
+  drops those no `ImageTicket` clone refers to; call it after a zoom change.
+  Failed loads are retried by the next `load`. The hash is not collision
+  proof; equal length and 64-bit hash are treated as the same source.
+- **Build-time paths** (`gui/svg-path`, package `blit-svg-path`, plain `std`,
+  no dependencies): `generate(name, svg)` returns Rust source with
+  `NAME_VERBS`, `NAME_POINTS` and `NAME_VIEW_BOX`, meant for `build.rs` plus
+  `include!`. Supports `M L H V C S Q T Z` absolute and relative, implicit
+  repeats and compact numbers. Arcs, other shapes, transforms and styling are
+  not supported; see the crate docs. Points stay in view box units; the
+  example maps them to the paint area. wgpu does not draw paths yet, so the
+  example paints the icon on the CPU backend only.
+- **Web** is not implemented here. 0004's crate should implement `ImageLoader`
+  with `createImageBitmap` and resolve tickets from its own `poll`; the trait
+  and ticket are `no_std` and carry no thread assumptions. wgpu on the web can
+  create the image straight from a bitmap through its own sink.
+- Example: `cargo run -p blit-demo --example loader-demo` (also with
+  `--no-default-features --features wgpu`); compiled and clippy-clean, not run
+  (no display).
+
+## Remaining
+
+- Web loader (0004).
+- wasm size comparison.
