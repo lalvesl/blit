@@ -120,7 +120,14 @@ impl Application for App {
 
     fn input(&mut self, _: Self::Input) {}
 
+    fn preferences(&mut self, mut system: blit::Preferences) -> blit::Preferences {
+        // no portable query for reduced motion exists yet, so it is set by hand
+        system.reduced_motion |= std::env::var_os("BLIT_REDUCED_MOTION").is_some();
+        system
+    }
+
     fn build(&mut self, ui: Ui<'_>) {
+        let preferences = *ui.preferences();
         let mut root = ui
             .layout(flex::column().gap(sz::SM).align(Align::Stretch))
             .pad(sz::XL);
@@ -134,10 +141,28 @@ impl Application for App {
             let backend = "CPU";
             #[cfg(feature = "wgpu")]
             let backend = "GPU";
-            let mut badge = masthead.child().layout(flex::column()).pad(Sides::new().top(6.0));
-            badge
+            {
+                let mut badge = masthead.child().layout(flex::column()).pad(Sides::new().top(6.0));
+                badge
+                    .child()
+                    .insert(Text::new(backend).style(TextStyle::new().size(sz::SM).color(colors::ACCENT)));
+            }
+            masthead
                 .child()
-                .insert(Text::new(backend).style(TextStyle::new().size(sz::SM).color(colors::ACCENT)));
+                .layout(flex::column())
+                .pad(Sides::new().top(8.0))
+                .insert(
+                    Text::new(format_args!(
+                        "{:?} theme{}",
+                        preferences.color_scheme,
+                        if preferences.reduced_motion {
+                            ", reduced motion"
+                        } else {
+                            ""
+                        }
+                    ))
+                    .style(TextStyle::new().size(sz::SM).color(colors::TEXT_MUTED)),
+                );
         }
         {
             let mut header = root
