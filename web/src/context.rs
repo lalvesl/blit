@@ -138,10 +138,6 @@ impl WebContext {
         self.renderer.create_image(data)
     }
 
-    /// reports the focused text widget to the browser
-    ///
-    /// the browser keeps a hidden text area focused for as long as builds report a field, and
-    /// releases it, closing the on-screen keyboard, on the first build that does not
     /// starts a clip, `Ui::paint` closures reach this through the host
     pub(crate) fn push_clip(&mut self, area: LogicalRect, radius: Corners<f32>) {
         self.clips.push(area, radius);
@@ -153,6 +149,10 @@ impl WebContext {
         self.renderer.pop_clip();
     }
 
+    /// reports the focused text widget to the browser
+    ///
+    /// the browser keeps a hidden text area focused for as long as builds report a field, and
+    /// releases it, closing the on-screen keyboard, on the first build that does not
     pub fn text_field(&mut self, field: TextField) {
         self.field = Some(field);
     }
