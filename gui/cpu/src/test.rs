@@ -2347,3 +2347,42 @@ fn text_scale_reflows_widgets_without_clipping_text() {
         "{paragraph_heights:?}"
     );
 }
+
+#[test]
+fn text_scale_change_regrows_nodes_on_the_same_renderer_and_tree() {
+    use core::time::Duration;
+
+    use blit::{FrameInfo, LogicalSize, Tree, input::Input};
+    use blit_gui::{Context as _, text::Text};
+
+    let mut renderer = new_renderer(VecBuffer::<Xrgb8888>::new(200, 100), renderer_config());
+    let mut tree = Tree::default();
+    let area = core::cell::Cell::new(None);
+    let mut step = |renderer: &mut Renderer<_>| {
+        tree.build(
+            renderer,
+            FrameInfo::new(LogicalSize::new(200.0, 100.0)),
+            Duration::ZERO,
+            Input::None,
+            |ui: blit::Ui<'_, _>| {
+                let mut column = ui.layout(blit_widget::layout::flex::column::<f32>());
+                let mut child = column.child().ui();
+                child.insert(Text::new("Scale me"));
+                let id = child.id();
+                drop(child);
+                area.set(column.node(id).area());
+            },
+        );
+        tree.layout(renderer);
+        tree.paint(renderer, Renderer::push_clip, Renderer::pop_clip);
+        renderer.render(1);
+    };
+    step(&mut renderer);
+    step(&mut renderer);
+    let before = area.get().unwrap();
+    renderer.text().set_text_scale(2.0);
+    step(&mut renderer);
+    step(&mut renderer);
+    let after = area.get().unwrap();
+    assert!(after.width > before.width * 1.9 && after.height > before.height * 1.9);
+}
