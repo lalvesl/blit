@@ -10,6 +10,7 @@ members = [
     "gui/cpu",
     "gui/gpu",
     "gui/image-native",
+    "gui/svg-path",
     "gui/text-parley",
     "profile",
     "tui",
@@ -35,6 +36,7 @@ blit-gui = { path = "gui", version = "0.1.0" }
 blit-gui-widget = { path = "gui/widget", version = "0.1.0" }
 blit-wgpu = { path = "gui/gpu", version = "0.1.0" }
 blit-image-native = { path = "gui/image-native", version = "0.1.0" }
+blit-svg-path = { path = "gui/svg-path", version = "0.1.0" }
 blit-profile = { path = "profile", version = "0.1.0" }
 blit-widget = { path = "widget", version = "0.1.0" }
 blit-text-parley = { path = "gui/text-parley", version = "0.1.0" }

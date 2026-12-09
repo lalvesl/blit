@@ -224,6 +224,10 @@ name = "blit-profile"
 version = "0.1.0"
 
 [[package]]
+name = "blit-svg-path"
+version = "0.1.0"
+
+[[package]]
 name = "blit-text-parley"
 version = "0.1.0"
 dependencies = [

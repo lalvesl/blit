@@ -1,0 +1,10 @@
+[package]
+name = "blit-svg-path"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "build-time svg path conversion to blit paths"
+
+[lints]
+workspace = true
