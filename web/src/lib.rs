@@ -36,8 +36,9 @@
 //! not say whether a screen reader is attached, so pick [`Accessibility::OnDemand`], which offers a
 //! hidden button to enable it, or switch it with [`WebContext::set_accessibility`] from your own
 //! setting. text inputs become real `<input>` elements, a `PASSWORD` node an `<input type=password>`.
-//! with the mirror on, do not report [`WebContext::text_field`] for a widget, its mirror input
-//! takes the keyboard and input method itself
+//! with the mirror on, a focused node that has a mirror input takes the keyboard and input method
+//! itself, so [`WebContext::text_field`] is ignored for it. editing shortcuts stay with the browser,
+//! only enter and escape reach blit as keys
 
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 

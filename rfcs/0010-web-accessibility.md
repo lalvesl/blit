@@ -59,8 +59,12 @@ side in `web/src/mirror.rs` (wasm only).
   after every build in a frame, not once per frame.
 - Rects are `visible()` bounds scaled by `scale / pixels_per_css` into a container
   placed over the canvas content box (`offsetLeft/Top + clientLeft/Top`, refreshed
-  per frame). A new scale re-plans every node. A fully clipped node is
-  `aria-hidden`.
+  per frame). Elements are nested like the tree and absolutely positioned, so each
+  rect is relative to its parent element's planned rect, and a parent that moves
+  re-plans its children. A new scale re-plans every node. A fully clipped node is
+  `inert` (with `tabindex=-1`), which also takes its subtree out of reach.
+  A slider or scrollbar without a number is exposed as a group, `aria-level` of
+  headings is always 2.
 - Roles map to ARIA (`Window` has none). `Label`, `Heading` and `Tooltip` carry
   their label as text content, the rest as `aria-label`. `TextInput` is always a
   real `<input>` or `<textarea>` (`MULTILINE`), `<input type=password
@@ -99,13 +103,17 @@ focus, key and input paths were not driven in a browser.
   An opacity 0 input may be skipped by some managers.
 - `autocomplete(...)` has no semantic state yet, so only `PASSWORD` produces a
   credential input, with no `<form>` and no `username` token.
-- A text widget that reports `WebContext::text_field` keeps focus in the hidden text
-  area (the mirror does not take it for text nodes), which a screen reader does not
-  see. Apps with the mirror on should not report it.
-- The mirror's input holds the value, blit's caret and selection are not synced to it.
+- With the mirror on, `text_field` is ignored while blit's focus is on a node that has a
+  mirror input, so the hidden text area bridge never fights it for focus. A text widget
+  without semantics still uses the bridge.
+- Keys in a mirror input stay with the browser (editing shortcuts); enter on a single line
+  input is a `Click` when advertised and otherwise a raw enter key, escape is forwarded.
+  Composition: the value is not written while composing and `SetText` is sent when it ends.
+- Children of a text node have no place in the dom (an input is a void element) and are
+  not mirrored.- The mirror's input holds the value, blit's caret and selection are not synced to it.
 - ARIA relationships (`aria-controls`, `labelledby`), live regions, heading levels,
   scroll actions and expand/collapse key handling are not mapped.
-- A clipped node is hidden, so rows scrolled out of a scroll area are unreachable
+- A clipped node is inert, so rows scrolled out of a scroll area are unreachable
   until the layout reveals them.
 - The container follows the canvas through layout offsets, not through CSS
   transforms.

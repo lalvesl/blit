@@ -223,7 +223,11 @@ impl Host {
         }
         if let Some(tree) = self.tree.semantics() {
             let factor = f64::from(self.scale) / self.pixels_per_css;
-            self.mirror.update(&tree, factor, self.context.field.is_some());
+            self.mirror.update(&tree, factor);
+        }
+        // a node with a real input takes the keyboard and input method itself, the text area bridge would take the focus from it
+        if self.mirror.input_has_focus() {
+            self.context.field = None;
         }
     }
 

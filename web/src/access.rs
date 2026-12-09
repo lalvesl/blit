@@ -80,6 +80,9 @@ struct Known {
     role: Role,
     tag: Tag,
     attrs: Attrs,
+    /// where the node is from the container's corner
+    absolute: [f64; 4],
+    /// where the element is, from its parent element's corner
     rect: Option<[f64; 4]>,
     text: Option<String>,
     value: Option<String>,
@@ -113,9 +116,8 @@ impl Mirror {
 
     /// appends the ops that bring the dom to this frame
     ///
-    /// `factor` is css pixels per logical pixel, and `text_owner` says that something else, the
-    /// hidden text area of a focused text widget, holds focus there and the mirror must not
-    pub fn update(&mut self, tree: &SemanticTree<'_, f32>, factor: f64, text_owner: bool, ops: &mut Vec<Op>) {
+    /// `factor` is css pixels per logical pixel
+    pub fn update(&mut self, tree: &SemanticTree<'_, f32>, factor: f64, ops: &mut Vec<Op>) {
         // a new scale moves every rect, so every node is planned again
         let full = self.factor != factor;
         self.factor = factor;
@@ -134,7 +136,7 @@ impl Mirror {
                 ops.push(Op::Remove { id });
             }
         }
-        self.sync_focus(focus, text_owner, ops);
+        self.sync_focus(focus, ops);
     }
 
     fn plan<'a, I: Iterator<Item = SemanticNode<'a, f32>>>(
@@ -145,18 +147,37 @@ impl Mirror {
         ops: &mut Vec<Op>,
     ) {
         let mut created = HashSet::new();
+        let mut moved = Vec::new();
         for node in nodes() {
-            if self.describe(&node, factor, ops) {
+            let (new, away) = self.describe(&node, factor, ops);
+            if new {
                 created.insert(node.id());
+            }
+            if away {
+                moved.push(node.id());
             }
         }
         for node in nodes() {
             self.order(tree, node.id(), node.parent().is_none(), &created, ops);
         }
+        // an element is placed from its parent's corner, so a parent that moved moves its children
+        for node in nodes() {
+            self.settle(node.id(), ops);
+        }
+        for id in moved {
+            let children = self
+                .nodes
+                .get(&id)
+                .map(|known| known.children.clone())
+                .unwrap_or_default();
+            for child in children {
+                self.settle(child, ops);
+            }
+        }
     }
 
-    /// the ops that make the element of `node` match it, whether it is new
-    fn describe(&mut self, node: &SemanticNode<'_, f32>, factor: f64, ops: &mut Vec<Op>) -> bool {
+    /// the ops that make the element of `node` match it, whether it is new and whether it moved
+    fn describe(&mut self, node: &SemanticNode<'_, f32>, factor: f64, ops: &mut Vec<Op>) -> (bool, bool) {
         let id = node.id();
         let desc = Desc::new(node, factor);
         let Some(known) = self.nodes.get_mut(&id) else {
@@ -169,9 +190,6 @@ impl Mirror {
                     name,
                     value: Some(value.clone()),
                 });
-            }
-            if let Some(rect) = desc.rect {
-                ops.push(Op::Rect { id, rect });
             }
             if let Some(text) = &desc.text {
                 ops.push(Op::Text { id, text: text.clone() });
@@ -193,15 +211,17 @@ impl Mirror {
                     role: node.role(),
                     tag: desc.tag,
                     attrs: desc.attrs,
-                    rect: desc.rect,
+                    absolute: desc.rect,
+                    rect: None,
                     text: desc.text,
                     value: desc.value,
                     actions: node.actions(),
                     number: desc.number,
                 },
             );
-            return true;
+            return (true, false);
         };
+        let focused = self.dom_focus == Some(id);
         if known.tag != desc.tag {
             known.tag = desc.tag;
             // the new element has none of what the old one was given
@@ -210,6 +230,10 @@ impl Mirror {
             known.text = None;
             known.value = None;
             ops.push(Op::Retag { id, tag: desc.tag });
+            // the old element held the focus, the new one has none
+            if focused {
+                ops.push(Op::Focus { id });
+            }
         }
         for &(name, ref value) in &desc.attrs {
             if known.attrs.iter().find(|(known, _)| *known == name).map(|(_, old)| old) != Some(value) {
@@ -225,11 +249,6 @@ impl Mirror {
                 ops.push(Op::Attr { id, name, value: None });
             }
         }
-        if desc.rect != known.rect
-            && let Some(rect) = desc.rect
-        {
-            ops.push(Op::Rect { id, rect });
-        }
         if desc.text != known.text {
             ops.push(Op::Text {
                 id,
@@ -244,12 +263,29 @@ impl Mirror {
         }
         known.role = node.role();
         known.attrs = desc.attrs;
-        known.rect = desc.rect;
+        let away = known.absolute != desc.rect;
+        known.absolute = desc.rect;
         known.text = desc.text;
         known.value = desc.value;
         known.actions = node.actions();
         known.number = desc.number;
-        false
+        (false, away)
+    }
+
+    /// emits the rect of a node's element when it differs from the one it has
+    fn settle(&mut self, id: Id, ops: &mut Vec<Op>) {
+        let Some(known) = self.nodes.get(&id) else { return };
+        let origin = known
+            .parent
+            .and_then(|parent| self.nodes.get(&parent))
+            .map_or([0.0; 4], |parent| parent.absolute);
+        let round = |value: f64| (value * 100.0).round() / 100.0;
+        let [x, y, width, height] = known.absolute;
+        let rect = [round(x - origin[0]), round(y - origin[1]), width, height];
+        if known.rect != Some(rect) {
+            ops.push(Op::Rect { id, rect });
+            self.nodes.get_mut(&id).expect("just found").rect = Some(rect);
+        }
     }
 
     /// places the children of `id`, moving only those that are not where the order needs them
@@ -273,7 +309,12 @@ impl Mirror {
         if known.children == children {
             return;
         }
+        // an input is a void element, its children have no place in the dom
+        let holds = known.tag == Tag::Div;
         let old = std::mem::replace(&mut known.children, children.clone());
+        if !holds {
+            return;
+        }
         let position: HashMap<Id, usize> = old.iter().enumerate().map(|(index, &child)| (child, index)).collect();
         for (index, &child) in children.iter().enumerate().rev() {
             let next = children.get(index + 1).copied();
@@ -301,15 +342,14 @@ impl Mirror {
     }
 
     /// moves the dom focus when blit's focus moved, never because the dom focus differs
-    fn sync_focus(&mut self, focus: Option<Id>, text_owner: bool, ops: &mut Vec<Op>) {
+    fn sync_focus(&mut self, focus: Option<Id>, ops: &mut Vec<Op>) {
         if focus == self.blit_focus {
             return;
         }
         self.blit_focus = focus;
         match focus {
             Some(id) if self.dom_focus != Some(id) => {
-                let Some(known) = self.nodes.get(&id) else { return };
-                if text_owner && matches!(known.tag, Tag::Input { .. } | Tag::Textarea) {
+                if !self.nodes.contains_key(&id) {
                     return;
                 }
                 self.dom_focus = Some(id);
@@ -358,14 +398,30 @@ impl Mirror {
         (known.tag != Tag::Div && known.actions.contains(Actions::SET_VALUE)).then_some(Action::SetText(value))
     }
 
+    /// whether the element is a one line text input, where enter is not an edit
+    pub fn single_line(&self, id: Id) -> bool {
+        self.nodes
+            .get(&id)
+            .is_some_and(|known| matches!(known.tag, Tag::Input { .. }))
+    }
+
+    /// whether blit's focus is on a node that has a real input, which then takes the keyboard
+    pub fn focus_is_input(&self) -> bool {
+        self.blit_focus
+            .and_then(|id| self.nodes.get(&id))
+            .is_some_and(|known| known.tag != Tag::Div)
+    }
+
     /// what a key pressed on the element does, which the browser would otherwise leave to the
     /// ARIA widget pattern: enter and space press, arrows step a slider
     pub fn key(&self, id: Id, key: &str) -> Option<Action> {
         let known = self.nodes.get(&id)?;
-        if known.tag != Tag::Div {
-            return None;
-        }
         let has = |action: Actions| known.actions.contains(action);
+        if known.tag != Tag::Div {
+            // editing stays with the browser, enter on a line is what a form submits
+            return (matches!(known.tag, Tag::Input { .. }) && key == "Enter" && has(Actions::CLICK))
+                .then_some(Action::Click);
+        }
         match key {
             "Enter" | " " if has(Actions::CLICK) => Some(Action::Click),
             "ArrowRight" | "ArrowUp" if known.number.is_some() && has(Actions::INCREMENT) => Some(Action::Increment),
@@ -383,7 +439,7 @@ impl Mirror {
 struct Desc {
     tag: Tag,
     attrs: Attrs,
-    rect: Option<[f64; 4]>,
+    rect: [f64; 4],
     text: Option<String>,
     value: Option<String>,
     number: Option<Number>,
@@ -414,7 +470,7 @@ impl Desc {
         let mut attrs = Attrs::new();
         let mut set = |name: &'static str, value: &str| attrs.push((name, value.to_owned()));
         if tag == Tag::Div
-            && let Some(name) = aria_role(role)
+            && let Some(name) = aria_role(role, number.is_some(), node.focusable())
         {
             set("role", name);
         }
@@ -469,15 +525,16 @@ impl Desc {
         if matches!(tag, Tag::Input { password: true }) {
             set("autocomplete", "current-password");
         }
+        let visible = node.visible();
         // blit's focus is the one that matters, so only nodes that can take it are in the tab order
-        if node.focusable() {
+        if node.focusable() && visible.is_some() {
             set("tabindex", "0");
         } else if tag != Tag::Div {
             set("tabindex", "-1");
         }
-        let visible = node.visible();
+        // a clipped node and everything in it is out of reach, which `inert` says for the whole subtree
         if visible.is_none() {
-            set("aria-hidden", "true");
+            set("inert", "");
         }
         let area = visible.unwrap_or_else(|| node.bounds());
         let round = |value: f32| (f64::from(value) * factor * 100.0).round() / 100.0;
@@ -495,7 +552,7 @@ impl Desc {
         Self {
             tag,
             attrs,
-            rect: Some(rect),
+            rect,
             text,
             value,
             number,
@@ -512,8 +569,11 @@ fn toggle(toggled: Option<Toggled>) -> &'static str {
 }
 
 /// the ARIA role of a node's element, none where the element's own meaning is right
-fn aria_role(role: Role) -> Option<&'static str> {
+fn aria_role(role: Role, numeric: bool, focusable: bool) -> Option<&'static str> {
     Some(match role {
+        // these require a value that a node without one cannot give, a group is what it still is
+        Role::Slider | Role::Scrollbar if !numeric => "group",
+        Role::Splitter if !numeric && focusable => "group",
         Role::Window => return None,
         Role::Group | Role::ScrollArea => "group",
         Role::Button => "button",
@@ -635,14 +695,14 @@ mod tests {
         frame(&mut tree, rows);
         let mut mirror = Mirror::default();
         let mut ops = Vec::new();
-        mirror.update(&tree.semantics().unwrap(), 1.0, false, &mut ops);
+        mirror.update(&tree.semantics().unwrap(), 1.0, &mut ops);
         (tree, mirror, ops)
     }
 
     fn next(tree: &mut Tree<Cx>, mirror: &mut Mirror, rows: &[Row]) -> Vec<Op> {
         frame(tree, rows);
         let mut ops = Vec::new();
-        mirror.update(&tree.semantics().unwrap(), 1.0, false, &mut ops);
+        mirror.update(&tree.semantics().unwrap(), 1.0, &mut ops);
         ops
     }
 
@@ -927,14 +987,104 @@ mod tests {
     }
 
     #[test]
-    fn a_text_owner_keeps_the_focus_of_text() {
+    fn a_focused_text_node_takes_the_dom_focus() {
         let mut rows = vec![row(1, Role::TextInput, "name")];
         let (mut tree, mut mirror, _) = start(&rows);
         rows[0].focus = true;
         frame(&mut tree, &rows);
-        let mut ops = Vec::new();
-        mirror.update(&tree.semantics().unwrap(), 1.0, true, &mut ops);
-        assert_eq!(ops, []);
+        let id = id_of(&tree, "name");
+        assert_eq!(next(&mut tree, &mut mirror, &rows), [Op::Focus { id }]);
+        assert!(mirror.focus_is_input());
+        assert!(mirror.single_line(id));
+    }
+
+    #[test]
+    fn a_retag_keeps_the_focus() {
+        let mut rows = vec![row(1, Role::TextInput, "name")];
+        let (mut tree, mut mirror, _) = start(&rows);
+        rows[0].focus = true;
+        frame(&mut tree, &rows);
+        next(&mut tree, &mut mirror, &rows);
+        let id = id_of(&tree, "name");
+        rows[0].state = SemanticState::PASSWORD;
+        let ops = next(&mut tree, &mut mirror, &rows);
+        let retag = ops.iter().position(|op| matches!(op, Op::Retag { .. })).unwrap();
+        assert_eq!(ops[retag + 1], Op::Focus { id });
+    }
+
+    #[test]
+    fn a_slider_without_a_number_is_a_group() {
+        let rows = [row(1, Role::Slider, "volume")];
+        let (_, _, ops) = start(&rows);
+        assert_eq!(attr(&ops, "volume", "role").as_deref(), Some("group"));
+        assert_eq!(attr(&ops, "volume", "aria-valuenow"), None);
+    }
+
+    #[test]
+    fn rects_are_from_the_parent_element() {
+        let (mut tree, mut mirror) = (Tree::<Cx>::default(), Mirror::default());
+        tree.set_semantics(true);
+        let nested = |shift: f32| {
+            move |ui: Test<'_>| {
+                let mut root = ui.layout(flex::column()).pad(20.0 + shift);
+                let mut group = root
+                    .child()
+                    .key(Scope::ROOT, 1u32)
+                    .item(flex::item().height(60.0))
+                    .layout(flex::column())
+                    .pad(5.0);
+                group.semantics(Semantics::new(Role::Group).label("group"));
+                let mut button = group
+                    .child()
+                    .key(Scope::ROOT, 2u32)
+                    .item(flex::item().height(10.0))
+                    .ui();
+                button.semantics(Semantics::new(Role::Button).label("button"));
+            }
+        };
+        let rects = |ops: &[Op]| -> Vec<(Id, [f64; 4])> {
+            ops.iter()
+                .filter_map(|op| match op {
+                    Op::Rect { id, rect } => Some((*id, *rect)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let run = |tree: &mut Tree<Cx>, mirror: &mut Mirror, build: &mut dyn FnMut(Test<'_>)| {
+            let info = FrameInfo::new(Size::new(200.0, 200.0));
+            tree.build(&mut Cx, info, Duration::ZERO, Input::None, build);
+            tree.layout(&mut Cx);
+            let mut ops = Vec::new();
+            mirror.update(&tree.semantics().unwrap(), 1.0, &mut ops);
+            ops
+        };
+        let ops = run(&mut tree, &mut mirror, &mut nested(0.0));
+        let (group, button) = (id_of(&tree, "group"), id_of(&tree, "button"));
+        let semantics = tree.semantics().unwrap();
+        let (group_at, button_at) = (
+            semantics.get(group).unwrap().bounds(),
+            semantics.get(button).unwrap().bounds(),
+        );
+        let rects_now = rects(&ops);
+        let of = |id| rects_now.iter().find(|(other, _)| *other == id).unwrap().1;
+        assert_eq!(
+            of(group),
+            [
+                f64::from(group_at.x),
+                f64::from(group_at.y),
+                f64::from(group_at.width),
+                f64::from(group_at.height)
+            ]
+        );
+        // a child is placed from its parent's corner
+        assert_eq!(of(button)[0], f64::from(button_at.x - group_at.x));
+        assert_eq!(of(button)[1], f64::from(button_at.y - group_at.y));
+        assert_ne!(of(button)[0], f64::from(button_at.x));
+        // the parent moves and the child is placed again against it, not otherwise
+        let ops = run(&mut tree, &mut mirror, &mut nested(10.0));
+        let rects_moved = rects(&ops);
+        assert_eq!(rects_moved.iter().filter(|(id, _)| *id == button).count(), 0);
+        assert_eq!(rects_moved.iter().filter(|(id, _)| *id == group).count(), 1);
     }
 
     #[test]
@@ -955,7 +1105,8 @@ mod tests {
         assert_eq!(mirror.key(volume, "Home"), Some(Action::SetNumber(0.0)));
         assert_eq!(mirror.input(name, "bob".into()), Some(Action::SetText("bob".into())));
         assert_eq!(mirror.input(save, "bob".into()), None);
-        assert_eq!(mirror.key(name, "Enter"), None);
+        assert_eq!(mirror.key(name, "Enter"), Some(Action::Click));
+        assert_eq!(mirror.key(name, "a"), None);
         let key = mirror.nodes[&name].key;
         assert_eq!(mirror.node(key), Some(name));
     }
@@ -965,7 +1116,7 @@ mod tests {
         let rows = [row(1, Role::Button, "a")];
         let (tree, mut mirror, _) = start(&rows);
         let mut ops = Vec::new();
-        mirror.update(&tree.semantics().unwrap(), 2.0, false, &mut ops);
+        mirror.update(&tree.semantics().unwrap(), 2.0, &mut ops);
         assert!(ops.contains(&Op::Rect {
             id: id_of(&tree, "a"),
             rect: [0.0, 0.0, 200.0, 20.0]
@@ -988,13 +1139,13 @@ mod tests {
             for _ in 0..100 {
                 ops.clear();
                 frame(tree, rows);
-                mirror.update(&tree.semantics().unwrap(), 1.0, false, &mut ops);
+                mirror.update(&tree.semantics().unwrap(), 1.0, &mut ops);
             }
             let total = started.elapsed() / 100;
             let started = Instant::now();
             for _ in 0..100 {
                 ops.clear();
-                mirror.update(&tree.semantics().unwrap(), 1.0, false, &mut ops);
+                mirror.update(&tree.semantics().unwrap(), 1.0, &mut ops);
             }
             println!(
                 "{name}: {} ops, planning {:?} per frame, build and layout {total:?}",
@@ -1026,7 +1177,7 @@ mod tests {
         let mut full = Mirror::default();
         let mut ops = Vec::new();
         let started = Instant::now();
-        full.update(&tree.semantics().unwrap(), 1.0, false, &mut ops);
+        full.update(&tree.semantics().unwrap(), 1.0, &mut ops);
         println!("enable, whole tree: {} ops in {:?}", ops.len(), started.elapsed());
     }
 }

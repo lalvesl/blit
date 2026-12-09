@@ -23,7 +23,7 @@ use crate::{
 const KEY: &str = "data-blit";
 
 const BASE: &str = "position:absolute;margin:0;padding:0;border:0;opacity:0;box-sizing:border-box;\
-    pointer-events:none;overflow:hidden;background:transparent;font:inherit;";
+    pointer-events:none;background:transparent;font:inherit;";
 
 const CONTAINER: &str = "position:absolute;overflow:hidden;pointer-events:none;";
 
@@ -41,6 +41,8 @@ pub struct Mirror {
     /// the canvas' own tab stop, restored when the mirror goes
     canvas_tabindex: Option<String>,
     switch: Option<HtmlElement>,
+    /// an input method is composing, so the element's value is not ours to write
+    composing: bool,
 }
 
 impl Mirror {
@@ -61,7 +63,13 @@ impl Mirror {
             placed: [i32::MIN; 4],
             canvas_tabindex: None,
             switch: None,
+            composing: false,
         })
+    }
+
+    /// whether blit's focus is on a node with a real input, which takes the keyboard and input method
+    pub fn input_has_focus(&self) -> bool {
+        self.plan.focus_is_input()
     }
 
     pub fn active(&self) -> bool {
@@ -75,7 +83,9 @@ impl Mirror {
         }
         self.active = active;
         if active {
-            self.remove_switch();
+            if let Some(button) = &self.switch {
+                let _ = button.set_attribute("hidden", "");
+            }
             self.canvas_tabindex = canvas.get_attribute("tabindex");
             // the mirror's elements are the tab stops now, the canvas is still focusable by click
             let _ = canvas.set_attribute("tabindex", "-1");
@@ -83,6 +93,10 @@ impl Mirror {
             self.plan.clear();
             self.elements.clear();
             self.container.set_text_content(None);
+            self.composing = false;
+            if let Some(button) = &self.switch {
+                let _ = button.remove_attribute("hidden");
+            }
             match self.canvas_tabindex.take() {
                 Some(index) => {
                     let _ = canvas.set_attribute("tabindex", &index);
@@ -98,7 +112,7 @@ impl Mirror {
     ///
     /// browsers say nothing about an attached screen reader, so the button is how one asks for it
     pub fn offer(&mut self, canvas: &HtmlCanvasElement, host: &Shared) -> Result<(), JsValue> {
-        if self.switch.is_some() || self.active {
+        if self.switch.is_some() {
             return Ok(());
         }
         let button = self.document.create_element("button")?.dyn_into::<HtmlElement>()?;
@@ -108,14 +122,11 @@ impl Mirror {
         let parent = canvas.parent_node().ok_or("canvas has no parent")?;
         parent.insert_before(&button, Some(canvas))?;
         listen::<Event>(&button, "click", host, |host, _| host.set_accessibility(true));
+        if self.active {
+            button.set_attribute("hidden", "")?;
+        }
         self.switch = Some(button);
         Ok(())
-    }
-
-    fn remove_switch(&mut self) {
-        if let Some(button) = self.switch.take() {
-            button.remove();
-        }
     }
 
     /// keeps the container over the canvas' content box
@@ -147,8 +158,8 @@ impl Mirror {
     }
 
     /// brings the dom to this frame, `factor` is css pixels per logical pixel
-    pub fn update(&mut self, tree: &SemanticTree<'_, f32>, factor: f64, text_owner: bool) {
-        self.plan.update(tree, factor, text_owner, &mut self.ops);
+    pub fn update(&mut self, tree: &SemanticTree<'_, f32>, factor: f64) {
+        self.plan.update(tree, factor, &mut self.ops);
         self.apply();
     }
 
@@ -215,8 +226,11 @@ impl Mirror {
                     let current = js_sys::Reflect::get(element, &"value".into())
                         .ok()
                         .and_then(|v| v.as_string());
-                    // setting the same value would move the caret of someone typing
-                    if current.as_deref() != Some(value) {
+                    let composing = self.composing
+                        && self.document.active_element().as_ref() == Some(element.unchecked_ref::<Element>());
+                    // setting the same value would move the caret of someone typing, and an input
+                    // method in the middle of a composition loses it
+                    if !composing && current.as_deref() != Some(value) {
                         let _ = js_sys::Reflect::set(element, &"value".into(), &value.into());
                     }
                 }
@@ -311,6 +325,13 @@ pub fn attach(host: &Shared) {
         }
     });
     listen::<Event>(&container, "input", host, |host, event| {
+        // the text arrives once the composition ends
+        if event
+            .dyn_ref::<web_sys::InputEvent>()
+            .is_some_and(|input| input.is_composing())
+        {
+            return;
+        }
         let Some(id) = host.mirror.target(&event) else { return };
         let Some(value) = event
             .target()
@@ -323,6 +344,21 @@ pub fn attach(host: &Shared) {
             host.push_input(Input::Action { node: id, action });
         }
     });
+    listen::<Event>(&container, "compositionstart", host, |host, _| {
+        host.mirror.composing = true
+    });
+    listen::<Event>(&container, "compositionend", host, |host, event| {
+        host.mirror.composing = false;
+        if let Some(id) = host.mirror.target(&event)
+            && let Some(value) = event
+                .target()
+                .and_then(|target| js_sys::Reflect::get(&target, &"value".into()).ok())
+                .and_then(|value| value.as_string())
+            && let Some(action) = host.mirror.plan.input(id, value)
+        {
+            host.push_input(Input::Action { node: id, action });
+        }
+    });
     listen::<web_sys::KeyboardEvent>(&container, "keydown", host, |host, event| {
         if event.ctrl_key() || event.alt_key() || event.meta_key() {
             return;
@@ -332,11 +368,25 @@ pub fn attach(host: &Shared) {
         {
             event.prevent_default();
             host.push_input(Input::Action { node: id, action });
-        } else if event.key() == "Escape" {
-            // dialogs and menus close on it, which the window listener skips for the mirror
+        } else {
+            // dialogs and menus close on escape and a line of text is committed with enter, which
+            // the window listener skips for the mirror. other keys stay with the browser
+            let key = match event.key().as_str() {
+                "Escape" => Key::Escape,
+                "Enter"
+                    if !event.is_composing()
+                        && host
+                            .mirror
+                            .target(&event)
+                            .is_some_and(|id| host.mirror.plan.single_line(id)) =>
+                {
+                    Key::Enter
+                }
+                _ => return,
+            };
             for pressed in [true, false] {
                 host.push_input(Input::Key(KeyInput {
-                    key: Key::Escape,
+                    key,
                     modifiers: Modifiers::NONE,
                     pressed,
                     repeat: false,
