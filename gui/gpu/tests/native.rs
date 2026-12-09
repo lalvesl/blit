@@ -443,3 +443,123 @@ fn profiles_gpu_pass_timestamps() {
     }
     assert!(profiler.stages()[0].stats.latest.is_some());
 }
+
+#[test]
+fn render_into_matches_render() {
+    #[cfg(target_os = "linux")]
+    let backends = wgpu::Backends::VULKAN;
+    #[cfg(target_os = "macos")]
+    let backends = wgpu::Backends::METAL;
+    #[cfg(target_os = "windows")]
+    let backends = wgpu::Backends::DX12;
+
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends,
+        ..wgpu::InstanceDescriptor::new_without_display_handle()
+    });
+    let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+        eprintln!("skipping native GPU test because no adapter is available");
+        return;
+    };
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
+
+    const SIZE: u32 = 64;
+    const ROW_BYTES: u32 = SIZE * 4;
+    let extent = wgpu::Extent3d {
+        width: SIZE,
+        height: SIZE,
+        depth_or_array_layers: 1,
+    };
+    let create_target = || {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("blit gpu render_into test target"),
+            size: extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        })
+    };
+    let mut renderer = Renderer::new(
+        device.clone(),
+        queue.clone(),
+        wgpu::TextureFormat::Rgba8Unorm,
+        Box::new(blit_text_parley::Backend::default()),
+        RendererConfig::default(),
+    );
+    let image = renderer.create_image(ImageData::new(
+        ImagePixels::Static(&[255, 255, 0, 255, 0, 255, 255, 255, 255, 0, 255, 255, 255, 255, 255, 255]),
+        ImageFormat::Rgba8Premultiplied,
+        2,
+        2,
+    ));
+    let stops = [
+        GradientStop::new(0.0, Color::rgb(255, 0, 0)),
+        GradientStop::new(1.0, Color::rgb(0, 0, 255)),
+    ];
+    let paint = |renderer: &mut Renderer| {
+        Rectangle::new()
+            .background(LinearGradient::new(&stops))
+            .radius(BorderRadius::all(6.0))
+            .paint(LogicalRect::new(4.0, 4.0, 40.0, 30.0), renderer);
+        Rectangle::new()
+            .background(Color::rgba(0, 255, 0, 128))
+            .paint(LogicalRect::new(20.0, 20.0, 30.0, 30.0), renderer);
+        renderer.paint(
+            LogicalRect::new(48.0, 4.0, 12.0, 12.0),
+            &Image::new(&image).sampling(ImageSampling::Bilinear),
+        );
+    };
+
+    let read = |target: &wgpu::Texture| {
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("blit gpu render_into test readback"),
+            size: u64::from(ROW_BYTES * SIZE),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        encoder.copy_texture_to_buffer(
+            target.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(ROW_BYTES),
+                    rows_per_image: None,
+                },
+            },
+            extent,
+        );
+        let submission = queue.submit([encoder.finish()]);
+        let (sender, receiver) = mpsc::channel();
+        readback.map_async(wgpu::MapMode::Read, .., move |result| sender.send(result).unwrap());
+        device
+            .poll(wgpu::PollType::Wait {
+                submission_index: Some(submission),
+                timeout: Some(Duration::from_secs(30)),
+            })
+            .unwrap();
+        receiver.recv().unwrap().unwrap();
+        readback.get_mapped_range(..).unwrap().to_vec()
+    };
+
+    let expected = create_target();
+    paint(&mut renderer);
+    renderer.render(&expected);
+
+    let actual = create_target();
+    paint(&mut renderer);
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("blit gpu render_into test frame"),
+    });
+    let view = actual.create_view(&wgpu::TextureViewDescriptor::default());
+    renderer.render_into(&mut encoder, &view, Size::new(SIZE, SIZE));
+    queue.submit([encoder.finish()]);
+
+    let expected = read(&expected);
+    assert!(expected.iter().any(|&byte| byte != 0));
+    assert_eq!(read(&actual), expected);
+}
