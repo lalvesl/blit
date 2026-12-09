@@ -368,6 +368,8 @@ impl<A: Application> Runner<A> {
             desktop.profiler.cancel_frame();
         }
         self.render_deferred = !presented;
+        // scales changed by the app during build apply after this frame is painted
+        self.sync_scales();
         if !presented {
             self.tree.request_frame();
         }
