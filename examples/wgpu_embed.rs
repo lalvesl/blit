@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use blit::{LogicalRect, Size};
+use blit::LogicalRect;
 use blit_gui::{
     color::Color,
     rectangle::Rectangle,
@@ -50,10 +50,16 @@ impl Gpu {
         let mut config = surface
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
             .unwrap();
-        // the host surface is sRGB; the composite pass writes through a linear view of it so
-        // blit's display-encoded pixels are copied, not gamma encoded a second time
-        config.format = config.format.add_srgb_suffix();
-        config.view_formats = vec![config.format.remove_srgb_suffix()];
+        // blit's pixels are display encoded, so the composite pass must write them without a
+        // gamma encode: use a linear surface format when offered, otherwise keep the sRGB one
+        // and write through a linear view of it. That reinterpretation (`view_formats`) is
+        // native only; GL and WebGL2 do not support it
+        let linear = config.format.remove_srgb_suffix();
+        if surface.get_capabilities(&adapter).formats.contains(&linear) {
+            config.format = linear;
+        } else {
+            config.view_formats = vec![linear];
+        }
         surface.configure(&device, &config);
 
         let renderer = Renderer::new(
@@ -232,8 +238,7 @@ impl Gpu {
             .border(Border::solid(2.0, Color::rgb(30, 30, 30)))
             .radius(BorderRadius::all(12.0))
             .paint(LogicalRect::new(40.0, 40.0, 240.0, 120.0), &mut self.renderer);
-        self.renderer
-            .render_into(&mut encoder, &self.ui, Size::new(self.config.width, self.config.height));
+        self.renderer.render_into(&mut encoder, &self.ui);
 
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("composite blit ui"),
