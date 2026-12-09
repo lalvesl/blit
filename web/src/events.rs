@@ -308,9 +308,7 @@ fn keyboard(host: &Shared, window: &web_sys::Window) {
             host.modifiers = modifiers;
             let name = event.key();
             let key = keys::key(&name);
-            if pressed {
-                host.key_handled = key.is_some();
-            }
+            host.key_handled = pressed && key.is_some();
             let Some(key) = key else { return };
             let shortcut = modifiers.control() || modifiers.super_key();
             // with a text area focused, text arrives as an input event the key must not cancel
@@ -328,7 +326,9 @@ fn keyboard(host: &Shared, window: &web_sys::Window) {
                 pressed,
                 repeat: event.repeat(),
             }));
-            if pressed && !shortcut && !modifiers.alt() && !host.ime.active && matches!(key, Key::Character(_)) {
+            // option types characters on apple platforms, elsewhere alt chords are not text
+            let text_chord = host.apple || !modifiers.alt();
+            if pressed && !shortcut && text_chord && !host.ime.active && matches!(key, Key::Character(_)) {
                 host.push_text(&name);
             }
         });
@@ -343,10 +343,9 @@ fn text(host: &Shared, textarea: &web_sys::HtmlTextAreaElement) {
         }
         // all edits go through blit's own text state
         event.prevent_default();
-        let edit = |host: &mut Host, key: Key| {
+        let edit = |host: &mut Host, key: Key, modifiers: Modifiers| {
             // a physical key was already sent, a soft keyboard reports the edit only here
             if !host.key_handled {
-                let modifiers = Modifiers::NONE;
                 for pressed in [true, false] {
                     host.push_input(Input::Key(KeyInput {
                         key,
@@ -363,9 +362,13 @@ fn text(host: &Shared, textarea: &web_sys::HtmlTextAreaElement) {
                     host.push_text(&data);
                 }
             }
-            "insertLineBreak" | "insertParagraph" => edit(host, Key::Enter),
-            "deleteContentBackward" => edit(host, Key::Backspace),
-            "deleteContentForward" => edit(host, Key::Delete),
+            "insertLineBreak" | "insertParagraph" => edit(host, Key::Enter, Modifiers::NONE),
+            "deleteContentBackward" => edit(host, Key::Backspace, Modifiers::NONE),
+            "deleteContentForward" => edit(host, Key::Delete, Modifiers::NONE),
+            "deleteWordBackward" => edit(host, Key::Backspace, Modifiers::CONTROL),
+            "deleteWordForward" => edit(host, Key::Delete, Modifiers::CONTROL),
+            // insertFromComposition and insertCompositionText are ignored on purpose: the text
+            // is committed once by compositionend, taking it here as well would double it
             _ => {}
         }
         host.key_handled = false;

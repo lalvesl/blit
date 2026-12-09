@@ -121,7 +121,9 @@ What was built (`web/`, package `blit-web`):
   frames stays stable, and runs unused for a frame are dropped like in the
   parley backend. The line layout is browser-independent and unit tested.
   Limits: no shaping across words, rich-text spans only recolor, ellipsis
-  clips.
+  clips. Carets and selections come from prefix measurements at the logical
+  size while words rasterize at size times scale, so a fractional scale can
+  drift them by about a pixel.
 - The device pixel ratio is read every frame, observed through
   `ResizeObserver` (`device-pixel-content-box` where present, otherwise css
   size times ratio) and a one-shot `matchMedia("(resolution: …dppx)")` listener
@@ -165,5 +167,12 @@ changes `devicePixelRatio` without firing media query events.
   0008) and Gboard-style per-word composition therefore commits late. Safari
   can report a composition's text twice, which is untested.
 - A text widget cannot report itself to the host yet, see above.
+- Listeners are never removed (`Closure::forget`), so a canvas cannot be torn down, and
+  there is one canvas per page.
+- `beforeinput` types that are swallowed without effect: `historyUndo`/`historyRedo`,
+  `insertFromPaste` (the `paste` event handles it), `deleteSoftLine*`, `deleteHardLine*`,
+  `deleteByCut`, `deleteByDrag`. Word deletes map to ctrl and backspace or delete.
+- The CPU renderer's glyph cache is a byte-weighted `DeferredCache` that evicts by capacity.
+  Word ids are never reused, so a dead id only costs cache space until evicted.
 - Password fields, multiple canvases per page, a parley `TextBackend` and a
   fallback copy path without `navigator.clipboard` are not done.

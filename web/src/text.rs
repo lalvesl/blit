@@ -6,6 +6,9 @@
 //!
 //! limits: rich text spans only recolor, per-span font attributes and settings are ignored, text
 //! does not shape across words, and overflow ellipsis clips
+//!
+//! carets and selections come from prefix measurements at the logical size while words rasterize at
+//! the physical size, so at a fractional scale they can drift by about a pixel
 
 use std::{
     borrow::Cow,
@@ -197,14 +200,15 @@ impl CanvasText {
         Some(layout)
     }
 
-    /// the width of `text` in the face and size of `run`
-    fn measure_in(&mut self, run: TextRun) -> impl FnMut(&str) -> f32 + use<> {
-        let (face, size) = self
-            .runs
-            .get(&run.0)
-            .map_or((None, 0.0), |source| (Some(source.face), source.size));
-        let css = face.map(|face| self.css(face, size));
-        move |text| css.as_ref().map_or(0.0, |css| text_width(css, text) as f32)
+    /// the width of `text` in a face and size, measured once
+    fn width(&mut self, face: Face, size: f32, text: &str) -> f32 {
+        let key = (face, size.to_bits());
+        if let Some(width) = self.widths.get(&key).and_then(|table| table.get(text)) {
+            return *width;
+        }
+        let width = text_width(&self.css(face, size), text) as f32;
+        self.widths.entry(key).or_default().insert(text.to_owned(), width);
+        width
     }
 
     fn intern(&mut self, word: &str) -> u32 {
@@ -325,8 +329,11 @@ impl TextSystem for CanvasText {
         let line = (row.floor().max(0.0) as usize).min(layout.lines.len() - 1);
         let x = position.x - area.x + request.offset.x
             - align_x(options.horizontal_align, area.width, layout.lines[line].width);
-        let text = self.runs[&request.text.0].text.clone();
-        layout.offset_at(line, &text, x, &mut self.measure_in(request.text))
+        let Some(run) = self.runs.get(&request.text.0) else {
+            return 0;
+        };
+        let (text, face, size) = (run.text.clone(), run.face, run.size);
+        layout.offset_at(line, &text, x, &mut |word| self.width(face, size, word))
     }
 
     fn caret_rect(&mut self, area: LogicalRect, request: &TextRequest, offset: usize, upstream: bool) -> LogicalRect {
@@ -340,9 +347,13 @@ impl TextSystem for CanvasText {
             return LogicalRect::new(area.x - request.offset.x, area.y - request.offset.y, 0.0, 0.0);
         };
         let top = align_y(options.vertical_align, area.height, layout.height());
-        let text = self.runs[&request.text.0].text.clone();
-        let line = layout.line_of(offset.min(text.len()), upstream);
-        let x = layout.x_at(line, &text, offset.min(text.len()), &mut self.measure_in(request.text))
+        let Some(run) = self.runs.get(&request.text.0) else {
+            return LogicalRect::new(area.x - request.offset.x, area.y - request.offset.y, 0.0, 0.0);
+        };
+        let (text, face, size) = (run.text.clone(), run.face, run.size);
+        let offset = offset.min(text.len());
+        let line = layout.line_of(offset, upstream);
+        let x = layout.x_at(line, &text, offset, &mut |word| self.width(face, size, word))
             + align_x(options.horizontal_align, area.width, layout.lines[line].width);
         LogicalRect::new(
             area.x + x - request.offset.x,
@@ -369,8 +380,11 @@ impl TextSystem for CanvasText {
             return scratch.alloc(0);
         };
         let top = align_y(options.vertical_align, area.height, layout.height());
-        let text = self.runs[&request.text.0].text.clone();
-        let mut measure = self.measure_in(request.text);
+        let Some(run) = self.runs.get(&request.text.0) else {
+            return scratch.alloc(0);
+        };
+        let (text, face, size) = (run.text.clone(), run.face, run.size);
+        let mut measure = |word: &str| self.width(face, size, word);
         let mut rects = scratch.alloc(layout.lines.len());
         for (index, line) in layout.lines.iter().enumerate() {
             let (start, end) = (range.start.max(line.start), range.end.min(line.end));

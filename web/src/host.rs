@@ -261,6 +261,8 @@ impl Host {
         let (x0, y0, x1, y1) = (x0 as usize, y0 as usize, x1 as usize, y1 as usize);
         let stride = screen.width as usize;
         let pixels = renderer.buffer().pixels();
+        // putImageData wants r, g, b, a bytes in memory, which is what the little endian pixel holds
+        debug_assert_eq!(Pixel::from_rgb(1, 2, 3).raw().to_le_bytes(), [1, 2, 3, 255]);
         // safety: the pixel is a transparent u32 with no padding, and the bytes are borrowed with the pixels
         let bytes = unsafe { std::slice::from_raw_parts(pixels.as_ptr().cast::<u8>(), std::mem::size_of_val(pixels)) };
         self.rgba.clear();
