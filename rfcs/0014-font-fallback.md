@@ -56,10 +56,9 @@ Native text-parley, done:
 - `Backend::script_fallback(script, families)`: fontique per-script fallback
   (`Collection::set_fallbacks`) for text of one script. Families are resolved
   by name when called, so they must be registered first. Common characters such
-  as `●` and `→` take the script of the surrounding text, so a `Latn` entry
-  covers Latin text with symbols; a `Zyyy` entry did not match.
-- Configure before the first `rich_text` call: shaped sources are cached by
-  font id, not by chain, so changing the chain later keeps stale layouts.
+  as `●` and `→` take the script of the surrounding text (or none, for symbol-only text), so symbols belong in `fallback`; a `Latn` entry
+  is for real per-script fonts. A `Zyyy` entry did not match.
+- Changing the fallback, last resort or script fallback clears the cached shaped sources, so the setup can be changed at any time.
 - A bundled symbols font was not added. Apps register the font they want; the
   flake provides DejaVu Sans (minimal, 740 KB: arrows, geometric shapes,
   check marks) as `BLIT_TEST_FALLBACK_FONT`, Font Awesome 7 Free Solid as

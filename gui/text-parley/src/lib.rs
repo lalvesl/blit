@@ -40,8 +40,10 @@ pub struct Backend {
     layouts: LayoutContext<usize>,
     scale: ScaleContext,
     stacks: Vec<(FontId, Box<[FontFamilyName<'static>]>)>,
+    chains: Vec<Box<[FontFamilyName<'static>]>>,
     fallbacks: Vec<FontFamilyName<'static>>,
     last_resort: Option<FontFamilyName<'static>>,
+    cache_capacity: usize,
     sources: DeferredCache<SourceKey, CachedSource, UnitWeight>,
     font_faces: DeferredCache<FontFaceKey, parley::FontData, UnitWeight>,
     subpixel_shift: u8,
@@ -49,7 +51,7 @@ pub struct Backend {
 
 impl Backend {
     pub fn new(fonts: FontContext) -> Self {
-        Self {
+        let mut backend = Self {
             fonts,
             layouts: LayoutContext::new(),
             scale: ScaleContext::new(),
@@ -57,14 +59,19 @@ impl Backend {
                 FontId::default(),
                 Box::new([FontFamilyName::Generic(GenericFamily::SansSerif)]),
             )],
+            chains: Vec::new(),
             fallbacks: Vec::new(),
             last_resort: None,
+            cache_capacity: DEFAULT_CACHE_CAPACITY,
             sources: DeferredCache::new(UnitWeight, DEFAULT_CACHE_CAPACITY),
             font_faces: DeferredCache::new(UnitWeight, DEFAULT_FONT_FACE_CAPACITY),
             subpixel_shift: 2,
-        }
+        };
+        backend.rebuild_chains();
+        backend
     }
 
+    /// changing fonts, fallback or last resort drops the cached text sources, which were shaped with the old families
     pub fn font(mut self, id: FontId, families: impl IntoIterator<Item = impl Into<FontFamilyName<'static>>>) -> Self {
         let mut names = Vec::new();
         for family in families {
@@ -79,14 +86,17 @@ impl Backend {
         } else {
             self.stacks.push((id, names));
         }
+        self.rebuild_chains();
         self
     }
 
     /// ordered fallback families tried for every font id after its own families
     /// a character is drawn by the first family in the chain that has a glyph for it
     /// this works with system fonts disabled as long as the families are registered in `fonts`
+    /// symbols such as `●` and `→` belong here rather than in `script_fallback`
     pub fn fallback(mut self, families: impl IntoIterator<Item = impl Into<FontFamilyName<'static>>>) -> Self {
         self.fallbacks = families.into_iter().map(Into::into).collect();
+        self.rebuild_chains();
         self
     }
 
@@ -94,27 +104,36 @@ impl Backend {
     /// from a known font instead of whatever the platform picks
     pub fn last_resort(mut self, family: impl Into<FontFamilyName<'static>>) -> Self {
         self.last_resort = Some(family.into());
+        self.rebuild_chains();
         self
     }
 
     /// ordered fallback families for text of one script, consulted before platform fallback
     /// families are looked up by name in `fonts` so they must be registered first, unknown names are skipped
+    /// and trip a debug assertion
+    /// symbols and punctuation (script Common, like `●` and `→`) take the script of their neighbours or none at all,
+    /// so list those in `fallback` instead
     pub fn script_fallback<'a>(
         mut self,
         script: parley::fontique::Script,
         families: impl IntoIterator<Item = &'a str>,
     ) -> Self {
+        let mut requested = 0;
         let ids: Vec<_> = families
             .into_iter()
+            .inspect(|_| requested += 1)
             .filter_map(|name| self.fonts.collection.family_id(name))
             .collect();
+        debug_assert_eq!(ids.len(), requested, "script fallback family is not registered");
         self.fonts.collection.set_fallbacks(script, ids.into_iter());
+        self.clear_sources();
         self
     }
 
     /// maximum number of retained text sources across frames
     pub fn cache_capacity(mut self, entries: usize) -> Self {
-        self.sources = DeferredCache::new(UnitWeight, entries);
+        self.cache_capacity = entries;
+        self.clear_sources();
         self
     }
 
@@ -122,6 +141,27 @@ impl Backend {
     pub fn subpixel_phases(mut self, phases: u8) -> Self {
         self.subpixel_shift = phases.clamp(1, 128).next_power_of_two().trailing_zeros() as u8;
         self
+    }
+
+    fn rebuild_chains(&mut self) {
+        self.chains = self
+            .stacks
+            .iter()
+            .map(|(_, families)| {
+                let mut chain: Vec<FontFamilyName<'static>> = Vec::new();
+                for family in families.iter().chain(&self.fallbacks).chain(&self.last_resort) {
+                    if !chain.contains(family) {
+                        chain.push(family.clone());
+                    }
+                }
+                chain.into_boxed_slice()
+            })
+            .collect();
+        self.clear_sources();
+    }
+
+    fn clear_sources(&mut self) {
+        self.sources = DeferredCache::new(UnitWeight, self.cache_capacity);
     }
 }
 
@@ -621,21 +661,6 @@ impl TextSystem for Backend {
 }
 
 impl Backend {
-    fn chain(&self, stack: usize) -> Vec<FontFamilyName<'static>> {
-        let mut chain: Vec<FontFamilyName<'static>> = Vec::new();
-        for family in self.stacks[stack]
-            .1
-            .iter()
-            .chain(&self.fallbacks)
-            .chain(&self.last_resort)
-        {
-            if !chain.contains(family) {
-                chain.push(family.clone());
-            }
-        }
-        chain
-    }
-
     fn prepare_layout(&mut self, text: TextRun, wrap: TextWrap, max_width: Option<f32>) -> Option<&Layout<usize>> {
         let source_index = self.prepare_source(text, wrap, max_width)?;
         Some(self.sources.get_index(source_index).layout(wrap))
@@ -656,7 +681,6 @@ impl Backend {
         if built {
             let source_key = self.sources.get_key_index(source_index);
             let text = source_key.text.as_ref();
-            let chains: Vec<_> = (0..self.stacks.len()).map(|stack| self.chain(stack)).collect();
             let mut builder = self.layouts.ranged_builder(&mut self.fonts, text, 1.0, false);
             builder.push_default(StyleProperty::Brush(0));
             if wrap == TextWrap::Character {
@@ -698,7 +722,7 @@ impl Backend {
                     .as_deref()
                     .and_then(|language| Language::parse(language).ok());
                 for property in [
-                    StyleProperty::FontFamily(FontFamily::List(Cow::Borrowed(&chains[style.stack]))),
+                    StyleProperty::FontFamily(FontFamily::List(Cow::Borrowed(&self.chains[style.stack]))),
                     StyleProperty::FontSize(style.size),
                     StyleProperty::LineHeight(match style.line_height {
                         LineHeight::Metrics(factor) => parley::LineHeight::MetricsRelative(factor),
@@ -1196,8 +1220,28 @@ mod tests {
         let primary = FontFamilyName::Named(names[0].clone().into());
         let mut backend = Backend::new(fonts)
             .font(FontId::default(), [primary])
-            .script_fallback("Latn".parse().unwrap(), [names[1].as_str(), "missing"]);
+            .script_fallback("Latn".parse().unwrap(), [names[1].as_str()]);
         assert_eq!(missing_glyphs(&mut backend, "a \u{25cf} \u{2192}"), 0);
+    }
+
+    #[test]
+    fn symbols_only_text_uses_the_chain() {
+        let (fonts, names) = context(&[FONT, SYMBOLS]);
+        let family = |index: usize| FontFamilyName::Named(names[index].clone().into());
+        let mut backend = Backend::new(fonts)
+            .font(FontId::default(), [family(0)])
+            .fallback([family(1)]);
+        assert_eq!(missing_glyphs(&mut backend, "\u{25cf}"), 0);
+    }
+
+    #[test]
+    fn changing_the_chain_drops_cached_layouts() {
+        let (fonts, names) = context(&[FONT, SYMBOLS]);
+        let family = |index: usize| FontFamilyName::Named(names[index].clone().into());
+        let mut backend = Backend::new(fonts).font(FontId::default(), [family(0)]);
+        assert_eq!(missing_glyphs(&mut backend, "\u{25cf}"), 1);
+        let mut backend = backend.fallback([family(1)]);
+        assert_eq!(missing_glyphs(&mut backend, "\u{25cf}"), 0);
     }
 
     #[test]
@@ -1208,12 +1252,12 @@ mod tests {
             .font(FontId::default(), [family(0), family(0)])
             .fallback([family(1), family(0)])
             .last_resort(family(1));
-        assert_eq!(backend.chain(0), [family(0), family(1)]);
+        assert_eq!(*backend.chains[0], [family(0), family(1)]);
     }
 
     #[test]
     fn color_emoji_rasterize_as_rgba() {
-        let emoji = std::fs::read(env!("BLIT_TEST_EMOJI_FONT")).unwrap();
+        let emoji = std::fs::read(env!("BLIT_TEST_EMOJI_FONT")).expect("BLIT_TEST_EMOJI_FONT");
         let (fonts, names) = context(&[FONT, &emoji]);
         let primary = FontFamilyName::Named(names[0].clone().into());
         let fallback = FontFamilyName::Named(names[1].clone().into());
