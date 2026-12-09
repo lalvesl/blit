@@ -1,4 +1,4 @@
-use blit::{Animation, Axis, Container, Id, Number, Rect, Role, Scalar, Scope, Ui};
+use blit::{Action, Animation, Axis, Container, Id, Number, Rect, Role, Scalar, Scope, Ui};
 
 use super::{CONTENT, Goal, Request, ScrollItem, ScrollLayout, ScrollState, Scrollbar, THUMB, TRACK, animate, update};
 use crate::Context;
@@ -35,6 +35,9 @@ impl<'state, T: Scalar> Scroll<'state, T> {
         } = self;
         let parts = ui.scope();
         let (thumb_active, viewport_known) = update(state, &mut ui, parts, axis, scroll_speed, inertia_friction);
+        if let Some(Action::SetNumber(offset)) = ui.action() {
+            state.scroll_to(T::from_f32(*offset as f32).max(T::ZERO));
+        }
         // a focus change reveals the focused node wherever it is
         if ui.focus_moved()
             && let Some(focused) = ui.focus_within()

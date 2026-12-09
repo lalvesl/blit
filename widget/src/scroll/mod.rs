@@ -533,7 +533,11 @@ fn semantics(role: Role, axis: Axis, before: bool, after: bool, value: Option<Nu
         Axis::Horizontal => (SemanticState::HORIZONTAL, Actions::SCROLL_LEFT, Actions::SCROLL_RIGHT),
         Axis::Vertical => (SemanticState::VERTICAL, Actions::SCROLL_UP, Actions::SCROLL_DOWN),
     };
-    let mut actions = Actions::NONE;
+    let mut actions = if value.is_some() {
+        Actions::SET_VALUE
+    } else {
+        Actions::NONE
+    };
     if before {
         actions |= before_action;
     }

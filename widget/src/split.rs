@@ -1,4 +1,6 @@
-use blit::{Actions, Axis, Container, LayoutCx, Number, Role, Scalar, Scope, SemanticState, Semantics, Ui, Value};
+use blit::{
+    Action, Actions, Axis, Container, LayoutCx, Number, Role, Scalar, Scope, SemanticState, Semantics, Ui, Value,
+};
 
 use crate::{Context, interact};
 
@@ -43,11 +45,8 @@ impl<T: Scalar> Split<'_, T> {
         let divider_id = ui.resolve(scope, DIVIDER);
         let (press, drag, action) = {
             let mut part = ui.node(divider_id);
-            (
-                part.interact(interact::press()),
-                part.interact(interact::drag()),
-                part.interact(interact::action()),
-            )
+            let (press, drag) = (part.interact(interact::press()), part.interact(interact::drag()));
+            (press, drag, part.action().cloned())
         };
         let first_id = ui.resolve(scope, FIRST);
         let measured = ui.node(first_id).area().map(|area| axis.extent(area.size()));
@@ -56,10 +55,13 @@ impl<T: Scalar> Split<'_, T> {
             Axis::Vertical => drag.delta.y,
         };
         let delta = match action {
-            Some(Actions::INCREMENT) => delta + self.step,
-            Some(Actions::DECREMENT) => delta - self.step,
+            Some(Action::Increment) => delta + self.step,
+            Some(Action::Decrement) => delta - self.step,
             _ => delta,
         };
+        if let Some(Action::SetNumber(first)) = action {
+            state.extent = Some(T::from_f32(first as f32).max(T::ZERO));
+        }
         if delta != T::ZERO {
             let base = measured.or(state.extent).unwrap_or(T::ZERO);
             state.extent = Some((base + delta).max(T::ZERO));
@@ -120,7 +122,7 @@ impl<'a, C: Context> SplitSeparator<'a, C> {
                 Axis::Horizontal => SemanticState::VERTICAL,
                 Axis::Vertical => SemanticState::HORIZONTAL,
             })
-            .actions(Actions::INCREMENT | Actions::DECREMENT);
+            .actions(Actions::INCREMENT | Actions::DECREMENT | Actions::SET_VALUE);
         if let Some(number) = self.value {
             semantics = semantics.value(Value::Number(number));
         }

@@ -86,16 +86,23 @@ impl<C: Context> Ui<'_, C> {
   build keeps the later description.
 - `Tree::semantics()` returns a `SemanticTree` after `layout`: nodes in tree
   order with bounds from the solved layout, `changed()` (added or altered nodes,
-  plus parents whose children joined or left), `removed()` ids and `focused()`.
-  A change in sibling order alone is not reported.
+  plus parents whose children joined, left, moved to or from them or changed
+  order), `removed()` ids (every described descendant of a removed subtree),
+  `children(id)`, `focused()` and per node `clip()`/`visible()` from the layout's
+  clips. Each entry records its previous described sibling while resolving, so
+  the diff is linear and allocation free.
 - Actions are `Input::Action { node, action }`. A widget reads them with
   `InteractCx::action()` in its interaction. Interactions must be `Copy`, so
   the payload of `SetNumber` and `SetText` stays in `Ui::input()`;
   `interact::action()` reports only which kind arrived.
 - `press` reports an assistive click as `clicked`, `focus` takes focus on
-  `Focus` and `Click`, and `scroll` reports `Response::pages` for the scroll
-  actions. Popover triggers handle `Click`, `Expand` and `Collapse`, split
-  dividers `Increment` and `Decrement` by `Split::step`, text inputs `SetText`.
+  `Focus` and `Click`, and `scroll` reports `Response::pages` (the response is
+  now `#[non_exhaustive]`) for the scroll actions. Popover triggers handle `Click`, `Expand` and `Collapse`, split
+  dividers `Increment`, `Decrement` and `SetNumber`, popover content `Collapse`,
+  scroll areas `SetNumber` (an offset), text inputs `SetText`. `ScrollIntoView`
+  has no consumer yet. `SetText` applies whatever the input's state, as there is
+  no read only flag to gate it on; `READ_ONLY` should gate it once one exists.
+  Payloads are read with `Ui::action()`.
 - Widgets with no focus interaction (split dividers, popover triggers) are not
   marked `focusable`, since nothing would answer `Focus`. 0007 revisits this.
 - Live regions stay out of the first version.
@@ -105,5 +112,7 @@ impl<C: Context> Ui<'_, C> {
 - Describe resize grips, scrollbar parts and list rows.
 - Snapshot the example apps' trees.
 - `focusable` and `Focus` for widgets without a focus interaction (0007).
-- Bounds ignore clipping, so a node scrolled out of view reports its area
-  outside the viewport.
+- `Popover` keeps a second lifetime for its label; it is only an ergonomics cost.
+- Clips follow the layout's clip chain only. Content scrolled out of a scroll
+  area is not offset-aware beyond that, and a host that needs per node hidden
+  flags or scroll offsets (0009) derives them from `visible()`.

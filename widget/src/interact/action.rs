@@ -2,7 +2,7 @@ use blit::{Action, Actions, Context, InteractCx};
 
 /// the kind of action assistive technology asked of this widget, if any
 ///
-/// the payload of [`Action::SetNumber`] and [`Action::SetText`] stays in [`blit::Ui::input`]
+/// read the payload of [`Action::SetNumber`] and [`Action::SetText`] with [`blit::Ui::action`]
 #[derive(Clone, Copy, Debug)]
 pub struct Interact;
 

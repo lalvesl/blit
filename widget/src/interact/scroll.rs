@@ -15,6 +15,9 @@ builder! {
 /// the response of [`Interact`]
 ///
 /// `activated` implies `active` unless `deactivated`, and `released` implies `deactivated`
+///
+/// new fields may follow, so build one from [`Response::default`]
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Response {
     /// this widget holds a continuous trackpad sequence

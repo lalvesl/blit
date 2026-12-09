@@ -93,7 +93,14 @@ impl<'label, T: Scalar> Popover<'_, 'label, T> {
                 part.interact(BlockInput);
                 backdrop
             };
-            let content_hovered = ui.node(content_id).interact(BlockInput);
+            let (content_hovered, content_action) = {
+                let mut part = ui.node(content_id);
+                (part.interact(BlockInput), part.interact(interact::action()))
+            };
+            if content_action == Some(Actions::COLLAPSE) {
+                state.open = false;
+            }
+
             let pointer_inside = content_hovered
                 || ui
                     .mouse_position()
@@ -214,7 +221,11 @@ impl<C: Context> PopoverContent<'_, '_, C> {
             .place(self.trigger_id, self.place)
             .layout(());
         node.parent(self.parent).z_index(1).hit(self.hit);
-        node.semantics(Semantics::new(self.content_role).label(self.label));
+        node.semantics(
+            Semantics::new(self.content_role)
+                .label(self.label)
+                .actions(Actions::COLLAPSE),
+        );
         content(node.child().ui());
     }
 }

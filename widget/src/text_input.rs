@@ -186,7 +186,6 @@ pub fn drive<C: Context + Clipboard, R: Copy>(
         interact::drag().axis(Axis::Horizontal)
     });
     let editing = ui.interact(interact::keyboard(move |event| keymap(event, multiline)).require_focus(true));
-    let action = ui.interact(interact::action());
     let mut focused = focus;
     if focused && editing == Some(Edit::Blur) {
         ui.clear_focus();
@@ -214,12 +213,8 @@ pub fn drive<C: Context + Clipboard, R: Copy>(
     if focused && let Some(text) = ui.context().paste() {
         response.changed |= state.paste(text, multiline, ui.time());
     }
-    if action == Some(Actions::SET_VALUE)
-        && let Input::Action {
-            action: Action::SetText(text),
-            ..
-        } = ui.input()
-    {
+    // the text is set even while the input is not focused, and nothing yet marks an input read only
+    if let Some(Action::SetText(text)) = ui.action() {
         state.set_value(text.as_str());
         state.cursor = state.value.len();
         state.anchor = state.cursor;
