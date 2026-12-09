@@ -200,6 +200,7 @@ struct Runner<A: Application> {
 /// what the window's input method was last told
 #[derive(Clone, Copy, PartialEq)]
 struct ImeState {
+    id: blit::Id,
     password: bool,
     position: PhysicalPosition<f64>,
     size: PhysicalSize<f64>,
@@ -281,6 +282,7 @@ impl<A: Application> Runner<A> {
     fn sync_ime(&mut self) {
         let scale = self.scale() as f64;
         let state = self.tree.text_input().map(|request| ImeState {
+            id: request.id,
             password: request.password,
             position: PhysicalPosition::new(request.caret.x as f64 * scale, request.caret.y as f64 * scale),
             size: PhysicalSize::new(request.caret.width as f64 * scale, request.caret.height as f64 * scale),
@@ -288,11 +290,16 @@ impl<A: Application> Runner<A> {
         if state == self.ime {
             return;
         }
-        if self.ime.is_none() != state.is_none() {
+        // another input starts afresh, so a composition left in the input method is dropped
+        let restart = self.ime.zip(state).is_some_and(|(previous, state)| previous.id != state.id);
+        if restart {
+            self.window.set_ime_allowed(false);
+        }
+        if restart || self.ime.is_none() != state.is_none() {
             self.window.set_ime_allowed(state.is_some());
         }
         if let Some(state) = state {
-            if self.ime.is_none_or(|previous| previous.password != state.password) {
+            if restart || self.ime.is_none_or(|previous| previous.password != state.password) {
                 self.window.set_ime_purpose(if state.password {
                     ImePurpose::Password
                 } else {
@@ -396,7 +403,10 @@ impl<A: Application> Runner<A> {
 }
 
 impl<A: Application> ApplicationHandler<Event<A::Input>> for Runner<A> {
-    fn resumed(&mut self, _: &ActiveEventLoop) {}
+    fn resumed(&mut self, _: &ActiveEventLoop) {
+        // a new window knows nothing of what the input method was told
+        self.ime = None;
+    }
 
     fn user_event(&mut self, _: &ActiveEventLoop, event: Event<A::Input>) {
         let request_frame = match event {

@@ -379,8 +379,8 @@ pub fn drive<C: Context + Clipboard, R: Copy>(
         response.changed |= state.paste(text, multiline, ui.time());
     }
     match ui.input() {
-        Input::Composition { text, cursor } if focused => state.set_preedit(text, *cursor),
-        _ if !focused => state.set_preedit("", None),
+        Input::Composition { text, cursor } if focused && !password => state.set_preedit(text, *cursor),
+        _ if !focused || password => state.set_preedit("", None),
         _ => {}
     }
     response.focused = focused;
@@ -455,7 +455,7 @@ pub fn drive<C: Context + Clipboard, R: Copy>(
                 (previous, at(ui.context_mut(), previous)),
                 (next, at(ui.context_mut(), next)),
             ];
-            if let Some(target) = visual_target(matches!(edit, Edit::MoveLeft { .. }), before.0, current, neighbors) {
+            if let Some(target) = visual_target(matches!(edit, Edit::MoveLeft { .. }), current, neighbors) {
                 (state.cursor, state.anchor) = before;
                 state.move_to(target, extend);
             }
@@ -524,7 +524,20 @@ pub fn drive<C: Context + Clipboard, R: Copy>(
         if focused {
             let cursor = map.caret(state);
             let caret = caret_rect(ui.context_mut(), run, area, state.offset, cursor, state.upstream);
-            ui.request_text_input(TextInputRequest { caret, mode, password });
+            let (value, selection) = if password {
+                (String::new(), (0, 0))
+            } else {
+                (String::from(state.value()), state.selection())
+            };
+            let id = ui.id();
+            ui.request_text_input(TextInputRequest {
+                id,
+                caret,
+                mode,
+                password,
+                value,
+                selection,
+            });
         }
     } else if focused && (response.changed || (state.cursor, state.anchor) != before) {
         ui.request_frame();
@@ -603,6 +616,9 @@ impl<T: Scalar> State<T> {
             Some(Edit::Submit) => response.submitted = true,
             _ => {}
         }
+        if response.changed {
+            self.preedit = None;
+        }
         response
     }
 
@@ -612,7 +628,11 @@ impl<T: Scalar> State<T> {
         self.offset = Point::new(self.offset.x.max(T::ZERO), self.offset.y.max(T::ZERO));
         self.preferred_x = None;
         self.upstream = false;
-        self.insert_text(text, multiline, false, now)
+        let changed = self.insert_text(text, multiline, false, now);
+        if changed {
+            self.preedit = None;
+        }
+        changed
     }
 
     pub fn move_to(&mut self, offset: usize, extend: bool) {
@@ -624,15 +644,10 @@ impl<T: Scalar> State<T> {
     }
 }
 
-/// where an arrow key moves the caret on screen from `cursor`, between its two neighboring boundaries
+/// where an arrow key moves the caret on screen, between its two neighboring boundaries
 ///
-/// returns `None` when a neighbor sits on another line, where the logical neighbor is right
-pub fn visual_target<T: Scalar>(
-    left: bool,
-    cursor: usize,
-    current: Rect<T>,
-    neighbors: [(usize, Rect<T>); 2],
-) -> Option<usize> {
+/// returns `None` when a neighbor sits on another line or none lies on that side, where the logical neighbor is right
+pub fn visual_target<T: Scalar>(left: bool, current: Rect<T>, neighbors: [(usize, Rect<T>); 2]) -> Option<usize> {
     if neighbors.iter().any(|(_, caret)| caret.y != current.y) {
         return None;
     }
@@ -644,7 +659,7 @@ pub fn visual_target<T: Scalar>(
             nearest = Some((offset, caret.x));
         }
     }
-    Some(nearest.map_or(cursor, |(offset, _)| offset))
+    nearest.map(|(offset, _)| offset)
 }
 
 /// default text editing bindings
@@ -720,7 +735,8 @@ pub fn default_keymap(event: KeyboardEvent<'_>, multiline: bool) -> Option<Edit>
 }
 
 impl<T: Scalar> State<T> {
-    fn selection(&self) -> (usize, usize) {
+    /// the selected byte range, equal ends for a caret
+    pub fn selection(&self) -> (usize, usize) {
         (self.cursor.min(self.anchor), self.cursor.max(self.anchor))
     }
 

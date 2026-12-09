@@ -249,3 +249,51 @@ fn text_input_is_requested_only_while_focused() {
     }
     assert_eq!(harness.tree.text_input(), None);
 }
+
+#[test]
+fn password_ignores_compositions_and_hides_its_value() {
+    let mut harness = Harness::new("pw");
+    harness.password = true;
+    let drawn = harness.next(Input::Composition {
+        text: "xyz".into(),
+        cursor: None,
+    });
+    assert_eq!(drawn, "\u{2022}\u{2022}");
+    assert_eq!(harness.state.preedit(), None);
+    let request = harness.tree.text_input().unwrap();
+    assert_eq!(request.value, "");
+    harness.password = false;
+    harness.next(Input::None);
+    let request = harness.tree.text_input().unwrap();
+    assert_eq!((request.value.as_str(), request.selection), ("pw", (0, 0)));
+}
+
+#[test]
+fn request_names_the_focused_input_and_its_selection() {
+    let mut harness = Harness::new("hello");
+    harness.state.cursor = 4;
+    harness.state.anchor = 1;
+    harness.next(Input::None);
+    let request = harness.tree.text_input().unwrap();
+    assert_eq!((request.value.as_str(), request.selection), ("hello", (1, 4)));
+    let id = request.id;
+    harness.next(Input::None);
+    assert_eq!(harness.tree.text_input().unwrap().id, id);
+}
+
+#[test]
+fn editing_ends_a_composition() {
+    use blit::input::{Key, KeyInput};
+
+    let mut harness = Harness::new("ab");
+    harness.state.cursor = 2;
+    harness.state.anchor = 2;
+    harness.next(Input::Composition {
+        text: "x".into(),
+        cursor: None,
+    });
+    assert_eq!(harness.state.preedit(), Some("x"));
+    harness.next(Input::Key(KeyInput::new(Key::Backspace)));
+    assert_eq!(harness.state.preedit(), None);
+    assert_eq!(harness.state.value(), "a");
+}

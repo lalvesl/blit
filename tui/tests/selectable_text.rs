@@ -104,3 +104,10 @@ fn shift_click_extends_and_second_line_selects() {
     harness.time += Duration::from_secs(2);
     assert_eq!(harness.click(1, 1, false), (11, 11));
 }
+
+#[test]
+fn shift_click_does_not_count_as_a_multi_click() {
+    let mut harness = Harness::new();
+    harness.click(7, 0, false);
+    assert_eq!(harness.click(7, 0, true), (7, 7));
+}

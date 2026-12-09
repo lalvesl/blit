@@ -1,6 +1,6 @@
 use alloc::string::String;
 
-use crate::{Point, Rect};
+use crate::{Id, Point, Rect};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Input<T> {
@@ -64,13 +64,19 @@ pub enum InputMode {
 }
 
 /// the focused text input's needs from the host, set while it builds
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TextInputRequest<T> {
+    /// the requesting node, which changes when focus moves to another input
+    pub id: Id,
     /// the caret, where an input method places its candidate window
     pub caret: Rect<T>,
     pub mode: InputMode,
     /// the text is secret, so no input method learning or suggestions
     pub password: bool,
+    /// the edited text, empty for a password, for hosts that mirror it into a native text field
+    pub value: String,
+    /// the selected byte range of `value`, equal ends for a caret
+    pub selection: (usize, usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

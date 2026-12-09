@@ -358,8 +358,8 @@ impl<C: Context> Tree<C> {
     /// what the focused text input asked for in the last build
     ///
     /// hosts enable their input method and place its candidate window from this, and disable it on `None`
-    pub fn text_input(&self) -> Option<TextInputRequest<C::Scalar>> {
-        self.text_input
+    pub fn text_input(&self) -> Option<&TextInputRequest<C::Scalar>> {
+        self.text_input.as_ref()
     }
 
     /// rebuilds the tree for one input

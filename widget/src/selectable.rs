@@ -55,7 +55,7 @@ impl State {
     /// counts a press at `offset`, selecting the word under a double click and the line under a triple click
     fn press(&mut self, text: &str, offset: usize, extend: bool, now: Duration) {
         let count = match self.click {
-            Some(click) if now.saturating_sub(click.time) < MULTI_CLICK_WINDOW && click.offset == offset => {
+            Some(click) if !extend && now.saturating_sub(click.time) < MULTI_CLICK_WINDOW && click.offset == offset => {
                 click.count % 3 + 1
             }
             _ => 1,

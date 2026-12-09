@@ -61,12 +61,18 @@ and caret movement that respects right-to-left text.
   wired: that happens once 0006 lands.
 - **Input mode.** `TextInput::input_mode(InputMode)` and the password flag reach
   the host through `Ui::request_text_input` / `Tree::text_input()`, which also
-  carries the caret rect. The desktop host reads it after each build. No web or
+  carries the caret rect, the node `Id` (the desktop host restarts the input
+  method when it changes), and for non-password inputs the value and selection,
+  which is what a web host needs to mirror into its hidden textarea. That makes
+  `Tree::text_input()` the replacement for the web host's `WebContext::text_field`
+  stopgap. Passwords report an empty value. The desktop host reads it after each build. No web or
   mobile host exists yet to map `InputMode` to `inputmode` or a keyboard type.
 - **Preedit.** `Input::Composition { text, cursor }` replaces the composition,
   an empty text ends it. The state keeps it until commit (`Input::Text`) and
   the drawn text splices it in at the selection start, underlined in gui and
-  highlighted in tui. The desktop host enables the input method only while a
+  highlighted in tui. Passwords ignore compositions, and any
+  edit or paste ends one. Escape during a composition is untested: winit
+  filters it for the input method. The desktop host enables the input method only while a
   text input is focused (`set_ime_allowed`), sets `ImePurpose::Password` for
   passwords, and calls `set_ime_cursor_area` with the caret rect.
 - **Word navigation** already existed with Ctrl (Option on macOS); Alt now also
