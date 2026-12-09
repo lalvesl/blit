@@ -38,6 +38,10 @@ name = "image-demo"
 path = "image.rs"
 
 [[example]]
+name = "video-demo"
+path = "video.rs"
+
+[[example]]
 name = "tui-demo"
 path = "tui.rs"
 
