@@ -546,3 +546,113 @@ fn children_and_clips() {
     assert_eq!(inner.visible(), Some(inner.bounds()));
     assert_eq!(semantics.root().clip(), Rect::new(0.0, 0.0, 100.0, 100.0));
 }
+
+#[test]
+fn children_skip_grandchildren() {
+    let (mut tree, mut context) = collecting();
+    render(&mut tree, &mut context, |ui| {
+        let mut root = ui.layout(Overlay);
+        let mut list = root.child().layout(Overlay);
+        list.semantics(Semantics::new(Role::List));
+        let mut item = list.child().layout(Overlay);
+        item.semantics(Semantics::new(Role::ListItem));
+        let mut button = item.child().ui();
+        button.semantics(Semantics::new(Role::Button));
+        button.insert(Fill('b', Size::new(5.0, 5.0)));
+    });
+    let semantics = tree.semantics().unwrap();
+    let roles = |id| semantics.children(id).map(|node| node.role()).collect::<Vec<_>>();
+    let list = semantics.nodes().find(|node| node.role() == Role::List).unwrap().id();
+    assert_eq!(roles(Id::ROOT), [Role::List]);
+    assert_eq!(roles(list), [Role::ListItem]);
+}
+
+#[test]
+fn moving_a_child_while_its_parent_goes_away() {
+    let (mut tree, mut context) = collecting();
+    let moved = Cell::new(false);
+    let build = |ui: Ui<'_>| {
+        let mut root = ui.layout(Overlay);
+        let mut group = |key: u32, role, present: bool, button: bool| {
+            if !present {
+                return;
+            }
+            let mut node = root.child().key(Scope::ROOT, key).layout(Overlay);
+            node.semantics(Semantics::new(role));
+            if button {
+                let mut leaf = node.child().key(Scope::ROOT, 10u32).ui();
+                leaf.semantics(Semantics::new(Role::Button));
+                leaf.insert(Fill('b', Size::new(5.0, 5.0)));
+            }
+        };
+        group(1, Role::List, !moved.get(), true);
+        group(2, Role::Menu, true, moved.get());
+    };
+    render(&mut tree, &mut context, build);
+    render(&mut tree, &mut context, build);
+    let list = tree
+        .semantics()
+        .unwrap()
+        .nodes()
+        .find(|node| node.role() == Role::List)
+        .unwrap()
+        .id();
+    moved.set(true);
+    render(&mut tree, &mut context, build);
+    assert_eq!(tree.semantics().unwrap().removed(), [list]);
+    // the window changed too, as one of its children left
+    let mut changed = roles(&tree);
+    changed.sort_by_key(|role| *role as u8);
+    assert_eq!(changed, [Role::Window, Role::Button, Role::Menu]);
+}
+
+#[test]
+fn undescribed_wrappers_change_nothing() {
+    let (mut tree, mut context) = collecting();
+    let wrapped = Cell::new(false);
+    let build = |ui: Ui<'_>| {
+        let mut root = ui.layout(Overlay);
+        let mut list = root.child().layout(Overlay);
+        list.semantics(Semantics::new(Role::List));
+        for key in [1u32, 2, 3] {
+            if wrapped.get() && key == 2 {
+                let mut wrapper = list.child().layout(Overlay);
+                let mut item = wrapper.child().key(Scope::ROOT, key).ui();
+                item.semantics(Semantics::new(Role::ListItem).label(format_args!("{key}")));
+                item.insert(Fill('i', Size::new(5.0, 5.0)));
+            } else {
+                let mut item = list.child().key(Scope::ROOT, key).ui();
+                item.semantics(Semantics::new(Role::ListItem).label(format_args!("{key}")));
+                item.insert(Fill('i', Size::new(5.0, 5.0)));
+            }
+        }
+    };
+    render(&mut tree, &mut context, build);
+    render(&mut tree, &mut context, build);
+    wrapped.set(true);
+    render(&mut tree, &mut context, build);
+    assert!(roles(&tree).is_empty());
+    assert!(tree.semantics().unwrap().removed().is_empty());
+}
+
+#[test]
+fn swapping_two_siblings_marks_the_parent() {
+    let (mut tree, mut context) = collecting();
+    let order = Cell::new([1u32, 2, 3]);
+    let build = |ui: Ui<'_>| {
+        let mut root = ui.layout(Overlay);
+        let mut list = root.child().layout(Overlay);
+        list.semantics(Semantics::new(Role::List));
+        for key in order.get() {
+            let mut item = list.child().key(Scope::ROOT, key).ui();
+            item.semantics(Semantics::new(Role::ListItem).label(format_args!("{key}")));
+            item.insert(Fill('i', Size::new(5.0, 5.0)));
+        }
+    };
+    render(&mut tree, &mut context, build);
+    render(&mut tree, &mut context, build);
+    order.set([2, 1, 3]);
+    render(&mut tree, &mut context, build);
+    // only the parent is reported, not the reordered children
+    assert_eq!(roles(&tree), [Role::List]);
+}

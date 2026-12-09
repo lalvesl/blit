@@ -87,7 +87,7 @@ impl<C: Context> Ui<'_, C> {
 - `Tree::semantics()` returns a `SemanticTree` after `layout`: nodes in tree
   order with bounds from the solved layout, `changed()` (added or altered nodes,
   plus parents whose children joined, left, moved to or from them or changed
-  order), `removed()` ids (every described descendant of a removed subtree),
+  order; a reordered child is not itself reported), `removed()` ids (every described descendant of a removed subtree),
   `children(id)`, `focused()` and per node `clip()`/`visible()` from the layout's
   clips. Each entry records its previous described sibling while resolving, so
   the diff is linear and allocation free.

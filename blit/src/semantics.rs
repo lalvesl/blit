@@ -384,6 +384,8 @@ impl<'a, T: Scalar> SemanticTree<'a, T> {
     }
 
     /// the nodes added or altered since the previous frame, including parents whose children changed
+    ///
+    /// a child that only changed places is not itself reported, its parent is
     pub fn changed(&self) -> impl ExactSizeIterator<Item = SemanticNode<'a, T>> + use<'a, T> {
         let state = self.state;
         state.changed.iter().map(|&index| SemanticNode {
