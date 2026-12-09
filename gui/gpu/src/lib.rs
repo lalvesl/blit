@@ -14,7 +14,7 @@ mod timestamp;
 
 use std::hash::Hasher;
 
-use blit::{LogicalRect, PhysicalRect, Scale2, ScratchBuffer, Size};
+use blit::{LogicalRect, PhysicalRect, Scale2, ScratchBuffer};
 use blit_gui::{
     color::Color,
     display_list::{Compare, DisplayList},
@@ -521,12 +521,7 @@ impl Renderer {
             label: Some("blit gpu frame"),
         });
         let mut timing = frame.and_then(|frame| self.timestamps.as_ref()?.acquire(frame));
-        self.record_frame(
-            &mut encoder,
-            &view,
-            Size::new(target.width(), target.height()),
-            timing.as_mut(),
-        );
+        self.record_frame(&mut encoder, &view, timing.as_mut());
         if let (Some(timing), Some(timestamps)) = (&timing, &self.timestamps) {
             timestamps.resolve(&mut encoder, timing);
         }
@@ -538,26 +533,35 @@ impl Renderer {
 
     /// records one frame into `encoder`, drawing to `view`, and leaves submission to the caller
     ///
-    /// `view` must be a single mip, single layer render attachment whose format is the renderer
-    /// format, which is linear (not sRGB), and `size` is its size in pixels. Drawing straight
-    /// into an sRGB surface would apply gamma twice, so engines should render into an
-    /// `Rgba8Unorm` texture and composite that texture onto their surface as an image. The
-    /// same texture can be sampled by a material to put the UI on a 3D surface
+    /// `view` must be a single mip, single layer render attachment covering its whole texture;
+    /// the frame size is that texture's size. The renderer format is linear (not sRGB), so
+    /// engines should render into an `Rgba8Unorm` texture and composite it onto their surface
+    /// as an image, which also puts the UI on 3D surfaces. Drawing straight into an sRGB
+    /// surface would apply gamma twice
+    ///
+    /// the format check compares the renderer format with the format of the view's texture,
+    /// because wgpu does not expose a view's own format. A linear view of an sRGB texture is
+    /// therefore rejected although it would be valid, and an sRGB view of a linear texture is
+    /// accepted
     ///
     /// uploads (glyph atlas, images, draw data) go through `queue.write_*`, which wgpu applies
-    /// before the next `queue.submit`, so the caller's submit sees them. Submit the encoder
-    /// before the next `render_into` because the frame buffers are rewritten then. Effect copies
-    /// use renderer owned textures, so only the view is needed. GPU pass timestamps are not
+    /// before the next `queue.submit`, so the caller's submit sees them. Effect copies use
+    /// renderer owned textures, so only the view is needed. GPU pass timestamps are not
     /// recorded; use `render_profiled` for them
-    pub fn render_into(&mut self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, size: Size<u32>) {
-        self.record_frame(encoder, view, size, None);
+    ///
+    /// # Contract
+    ///
+    /// submit the encoder before the next `render_into` or `render`. The frame buffers are
+    /// rewritten by the next frame, so two unsubmitted encoders would both see the second
+    /// frame's data. Nothing detects this: the failure is silent
+    pub fn render_into(&mut self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
+        self.record_frame(encoder, view, None);
     }
 
     fn record_frame(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         output: &wgpu::TextureView,
-        size: Size<u32>,
         mut timestamps: Option<&mut timestamp::ActivePass>,
     ) {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -566,7 +570,7 @@ impl Renderer {
                 self.format,
                 "GPU target format differs from renderer format"
             );
-            let (width, height) = (size.width, size.height);
+            let (width, height) = (output.texture().width(), output.texture().height());
             let display_list = std::mem::take(&mut self.list);
             let replays = std::mem::take(&mut self.replays);
             self.instances.clear();

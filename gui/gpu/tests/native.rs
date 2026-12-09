@@ -2,7 +2,7 @@
 
 use std::{sync::mpsc, time::Duration};
 
-use blit::{HasFrameStore, LogicalRect, Paint, Rect, Size};
+use blit::{HasFrameStore, LogicalRect, Paint, PhysicalRect, Rect, Size};
 use blit_gui::{
     Context,
     color::Color,
@@ -17,7 +17,7 @@ use blit_text_parley::parley::{
     FontContext, FontFamilyName,
     fontique::{Blob, Collection, CollectionOptions, SourceCache},
 };
-use blit_wgpu::{Renderer, RendererConfig};
+use blit_wgpu::{PrepareContext, Render, RenderContext, Renderer, RendererConfig};
 
 #[test]
 fn renders_primitives_and_rebuilds_frames() {
@@ -511,6 +511,9 @@ fn render_into_matches_render() {
             LogicalRect::new(48.0, 4.0, 12.0, 12.0),
             &Image::new(&image).sampling(ImageSampling::Bilinear),
         );
+        renderer
+            .record(LogicalRect::new(0.0, 0.0, 32.0, 32.0))
+            .push(0u32, |input, cx| cx.render::<FramebufferReader>(input));
     };
 
     let read = |target: &wgpu::Texture| {
@@ -556,10 +559,31 @@ fn render_into_matches_render() {
         label: Some("blit gpu render_into test frame"),
     });
     let view = actual.create_view(&wgpu::TextureViewDescriptor::default());
-    renderer.render_into(&mut encoder, &view, Size::new(SIZE, SIZE));
+    renderer.render_into(&mut encoder, &view);
     queue.submit([encoder.finish()]);
 
     let expected = read(&expected);
     assert!(expected.iter().any(|&byte| byte != 0));
     assert_eq!(read(&actual), expected);
+}
+
+struct FramebufferReader;
+
+impl Render for FramebufferReader {
+    type Input = u32;
+    type Prepared = ();
+
+    fn new(_: &PrepareContext<'_>) -> Self {
+        Self
+    }
+
+    fn prepare(&mut self, _: &u32, _: &mut PrepareContext<'_>) -> Option<()> {
+        Some(())
+    }
+
+    fn render(&mut self, _: &[()], _: &mut RenderContext<'_>) {}
+
+    fn reads(&self, _: &u32, bounds: PhysicalRect) -> Option<PhysicalRect> {
+        Some(bounds)
+    }
 }
