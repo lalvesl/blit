@@ -64,9 +64,12 @@ pub trait TextSystem: 'static {
 
     /// multiplies every font size and absolute line height before shaping
     /// runs registered before the change keep their old size
-    fn set_text_scale(&mut self, scale: f32);
+    /// backends without support ignore the scale
+    fn set_text_scale(&mut self, _scale: f32) {}
 
-    fn text_scale(&self) -> f32;
+    fn text_scale(&self) -> f32 {
+        1.0
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
