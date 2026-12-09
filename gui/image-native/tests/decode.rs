@@ -125,17 +125,19 @@ mod svg {
 
     #[test]
     fn loader_caches_by_source_and_size() {
-        let mut loader = Loader::new();
+        let mut loader = Loader::default();
         let mut sink = Sink::default();
         let bytes: std::rc::Rc<[u8]> = SVG.into();
         let small = loader.load(ImageSource::Bytes(bytes.clone()), hint(40, 40));
         let again = loader.load(ImageSource::Bytes(SVG.into()), hint(40, 40));
+        let same_bucket = loader.load(ImageSource::Bytes(bytes.clone()), hint(41, 41));
         let large = loader.load(ImageSource::Bytes(bytes), hint(160, 160));
         assert!(small.same(&again));
+        assert!(small.same(&same_bucket));
         assert!(!small.same(&large));
         assert_eq!(loader.cached(), 2);
         wait(&mut loader, &mut sink, 2);
-        assert_eq!(small.handle().unwrap().size(), Size::new(40, 20));
+        assert_eq!(small.handle().unwrap().size(), Size::new(48, 24));
         assert_eq!(large.handle().unwrap().size(), Size::new(160, 80));
         let hit = loader.load(ImageSource::Bytes(SVG.into()), hint(40, 40));
         assert!(hit.same(&small));
@@ -145,7 +147,7 @@ mod svg {
 
     #[test]
     fn bitmap_ignores_the_hint() {
-        let mut loader = Loader::new();
+        let mut loader = Loader::default();
         let first = loader.load(ImageSource::Bytes(rgba_png().into()), hint(10, 10));
         let second = loader.load(ImageSource::Bytes(rgba_png().into()), hint(99, 99));
         assert!(first.same(&second));
@@ -180,7 +182,7 @@ fn wait(loader: &mut Loader, sink: &mut Sink, count: usize) {
 
 #[test]
 fn loader_delivers_through_the_sink() {
-    let mut loader = Loader::new();
+    let mut loader = Loader::default();
     let mut sink = Sink::default();
     let ticket = loader.load(ImageSource::Bytes(rgba_png().into()), SizeHint::default());
     assert_eq!(ticket.state(), LoadState::Pending);
@@ -197,7 +199,7 @@ fn loader_delivers_through_the_sink() {
 fn url_sources_read_files_and_trim_drops_unused_entries() {
     let file = support::TempFile::new("gradient.jpg", &jpeg());
     let path = file.0.to_str().unwrap().to_owned();
-    let mut loader = Loader::new();
+    let mut loader = Loader::default();
     let mut sink = Sink::default();
     let ticket = loader.load(ImageSource::Url(path), SizeHint::default());
     wait(&mut loader, &mut sink, 1);
@@ -207,4 +209,58 @@ fn url_sources_read_files_and_trim_drops_unused_entries() {
     drop(ticket);
     loader.trim();
     assert_eq!(loader.cached(), 0);
+}
+
+#[test]
+fn waker_runs_when_a_result_is_ready() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let mut loader = Loader::new({
+        let wakes = wakes.clone();
+        move || {
+            wakes.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    let mut sink = Sink::default();
+    loader.load(ImageSource::Bytes(rgba_png().into()), SizeHint::default());
+    wait(&mut loader, &mut sink, 1);
+    assert_eq!(wakes.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn identical_bytes_in_another_buffer_hit_the_cache() {
+    let mut loader = Loader::default();
+    let first = loader.load(ImageSource::Bytes(rgba_png().into()), SizeHint::default());
+    let second = loader.load(ImageSource::Bytes(rgba_png().into()), SizeHint::default());
+    let other = loader.load(ImageSource::Bytes(gray_png().into()), SizeHint::default());
+    assert!(first.same(&second));
+    assert!(!first.same(&other));
+}
+
+#[test]
+fn many_loads_share_a_bounded_pool() {
+    let mut loader = Loader::default();
+    let mut sink = Sink::default();
+    let tickets: Vec<_> = (0..64)
+        .map(|index| {
+            let mut bytes = jpeg();
+            bytes.extend_from_slice(&[0; 2][..index % 2]);
+            bytes.push(index as u8);
+            loader.load(ImageSource::Bytes(bytes.into()), SizeHint::default())
+        })
+        .collect();
+    wait(&mut loader, &mut sink, 64);
+    assert!(tickets.iter().all(|ticket| ticket.handle().is_some()));
+}
+
+#[test]
+fn headers_claiming_huge_sizes_are_too_large() {
+    let png = support::png_claiming(16_000, 16_000);
+    assert_eq!(decode(&png, SizeHint::default()), Err(LoadError::TooLarge));
+    let jpeg = support::jpeg_claiming(16_000, 16_000);
+    assert_eq!(decode(&jpeg, SizeHint::default()), Err(LoadError::TooLarge));
 }

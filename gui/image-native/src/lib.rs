@@ -8,5 +8,5 @@ mod loader;
 #[cfg(feature = "svg")]
 mod svg;
 
-pub use decode::{Decoded, decode};
+pub use decode::{Decoded, MAX_PIXELS, decode};
 pub use loader::Loader;

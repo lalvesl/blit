@@ -23,6 +23,9 @@ impl Decoded {
     }
 }
 
+/// largest decoded image in pixels, to bound memory on hostile headers
+pub const MAX_PIXELS: u64 = 1 << 26;
+
 const PNG: &[u8] = &[0x89, b'P', b'N', b'G'];
 const JPEG: &[u8] = &[0xff, 0xd8, 0xff];
 
@@ -48,6 +51,18 @@ pub fn decode(bytes: &[u8], hint: SizeHint) -> Result<Decoded, LoadError> {
         svg(bytes, hint)
     } else {
         Err(LoadError::Invalid)
+    }
+}
+
+/// rejects empty images and ones above [`MAX_PIXELS`]
+#[cfg(any(feature = "png", feature = "jpeg", feature = "svg"))]
+pub(crate) fn check_size(width: u64, height: u64) -> Result<(), LoadError> {
+    if width == 0 || height == 0 {
+        Err(LoadError::Invalid)
+    } else if width * height > MAX_PIXELS {
+        Err(LoadError::TooLarge)
+    } else {
+        Ok(())
     }
 }
 
@@ -78,8 +93,10 @@ fn png(bytes: &[u8]) -> Result<Decoded, LoadError> {
 
     let options = DecoderOptions::default().png_set_strip_to_8bit(true);
     let mut decoder = PngDecoder::new_with_options(ZCursor::new(bytes), options);
-    let pixels = decoder.decode_raw().map_err(|_| LoadError::Invalid)?;
+    decoder.decode_headers().map_err(|_| LoadError::Invalid)?;
     let (width, height) = decoder.dimensions().ok_or(LoadError::Invalid)?;
+    check_size(width as u64, height as u64)?;
+    let pixels = decoder.decode_raw().map_err(|_| LoadError::Invalid)?;
     let (format, pixels) = match decoder.colorspace().ok_or(LoadError::Invalid)? {
         ColorSpace::Luma => (ImageFormat::Luma8, pixels),
         ColorSpace::LumaA => (
@@ -108,12 +125,26 @@ fn jpeg(bytes: &[u8]) -> Result<Decoded, LoadError> {
 
     let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGB);
     let mut decoder = JpegDecoder::new_with_options(ZCursor::new(bytes), options);
-    let pixels = decoder.decode().map_err(|_| LoadError::Invalid)?;
+    decoder.decode_headers().map_err(|_| LoadError::Invalid)?;
     let info = decoder.info().ok_or(LoadError::Invalid)?;
+    check_size(u64::from(info.width), u64::from(info.height))?;
+    let pixels = decoder.decode().map_err(|_| LoadError::Invalid)?;
     Ok(Decoded {
         width: u32::from(info.width),
         height: u32::from(info.height),
         format: ImageFormat::Rgb8,
         pixels,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn size_limit_rejects_empty_and_huge_images() {
+        assert_eq!(check_size(0, 5), Err(LoadError::Invalid));
+        assert_eq!(check_size(1 << 20, 1 << 20), Err(LoadError::TooLarge));
+        assert_eq!(check_size(4096, 4096), Ok(()));
+    }
 }

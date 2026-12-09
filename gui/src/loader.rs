@@ -36,6 +36,8 @@ pub enum LoadError {
     Invalid,
     /// the source could not be read
     Unavailable,
+    /// the decoded image would exceed the loader's size limit
+    TooLarge,
 }
 
 /// progress of a load
