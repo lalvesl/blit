@@ -152,3 +152,16 @@ and need no loader at all. Recommended for UI icon sets.
 
 - Web loader (0004).
 - wasm size comparison.
+- **Test images are generated, not committed.** `gui/image-native/tests/support`
+  builds pixels from a seeded splitmix64 generator and encodes them at test
+  time with the dev-dependencies `png` and `jpeg-encoder` (the `zune-*`
+  crates only decode). PNG tests compare the decoded pixels with the generated
+  ones exactly; JPEG tests compare with a mean and worst-case tolerance. The
+  file path test writes the bytes to a temp file that is removed afterwards.
+  Heavy cases decode generated 3840x2160 PNG and JPEG images, and the size
+  guard is exercised by patching the dimensions in a tiny generated PNG (with
+  a recomputed header checksum) and JPEG, so nothing large is allocated. The
+  encoders and decoders are built with `opt-level = 3` through
+  `[profile.dev.package.*]` in the workspace manifest, which brings the 4K
+  tests from about 8 s to about 2 s each in a debug build. Only `icon.svg`
+  (text) remains under `tests/fixtures`.
