@@ -1163,6 +1163,31 @@ mod tests {
     }
 
     #[test]
+    fn carets_in_mixed_direction_text_follow_visual_order() {
+        let mut backend = setup();
+        let text = "ab \u{5d0}\u{5d1}\u{5d2} cd";
+        let run = backend.text_run(text, TextStyle::new());
+        let area = LogicalRect::new(0.0, 0.0, 400.0, 40.0);
+        let request = TextRequest::new(run);
+        let x = |backend: &mut Backend, offset| backend.caret_rect(area, &request, offset, false).x;
+        let start = text.find('\u{5d0}').unwrap();
+        let end = text.find(" cd").unwrap();
+        let hebrew = [start, start + 2, start + 4];
+        // left to right runs advance with the text and the right to left run runs against it
+        assert!(x(&mut backend, 0) < x(&mut backend, 2));
+        assert!(x(&mut backend, end + 1) < x(&mut backend, text.len()));
+        for pair in hebrew.windows(2) {
+            assert!(x(&mut backend, pair[0]) > x(&mut backend, pair[1]), "{pair:?}");
+        }
+        // hit testing snaps to the edge nearest the click in visual order
+        let edge = x(&mut backend, start + 2);
+        let hit = backend.offset_at_position(area, &request, LogicalPoint::new(edge - 1.0, 5.0));
+        assert_eq!(hit, start + 2);
+        let hit = backend.offset_at_position(area, &request, LogicalPoint::new(edge + 1.0, 5.0));
+        assert_eq!(hit, start + 2);
+    }
+
+    #[test]
     fn measurement_and_carets_follow_layout() {
         let mut backend = setup();
         let text = backend.text_run("hello world", TextStyle::default());

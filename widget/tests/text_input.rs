@@ -4,7 +4,7 @@ use blit::{
     KeyboardEvent,
     input::{Key, KeyInput, Modifiers},
 };
-use blit_widget::text_input::{Edit, MASK, Map, State, default_keymap};
+use blit_widget::text_input::{Edit, MASK, Map, State, default_keymap, visual_target};
 
 fn state(value: &str) -> State<f32> {
     let mut state = State::new();
@@ -143,4 +143,40 @@ fn preedit_keeps_its_start_while_it_changes() {
     state.set_preedit("n", None);
     state.set_preedit("ni", None);
     assert_eq!(Map::new(&state, false).text(&state), "anib");
+}
+
+fn caret(x: f32, y: f32) -> blit::Rect<f32> {
+    blit::Rect::new(x, y, 0.0, 10.0)
+}
+
+#[test]
+fn arrows_in_left_to_right_text_step_to_the_logical_neighbor() {
+    let current = caret(20.0, 0.0);
+    let neighbors = [(1, caret(10.0, 0.0)), (3, caret(30.0, 0.0))];
+    assert_eq!(visual_target(true, 2, current, neighbors), Some(1));
+    assert_eq!(visual_target(false, 2, current, neighbors), Some(3));
+}
+
+#[test]
+fn arrows_in_right_to_left_text_step_to_the_visual_neighbor() {
+    let current = caret(20.0, 0.0);
+    let neighbors = [(1, caret(30.0, 0.0)), (3, caret(10.0, 0.0))];
+    assert_eq!(visual_target(true, 2, current, neighbors), Some(3));
+    assert_eq!(visual_target(false, 2, current, neighbors), Some(1));
+}
+
+#[test]
+fn arrows_at_a_direction_change_take_the_nearest_boundary() {
+    // both logical neighbors lie to the left of the caret at the edge of a run
+    let current = caret(50.0, 0.0);
+    let neighbors = [(4, caret(20.0, 0.0)), (6, caret(40.0, 0.0))];
+    assert_eq!(visual_target(true, 5, current, neighbors), Some(6));
+    assert_eq!(visual_target(false, 5, current, neighbors), Some(5));
+}
+
+#[test]
+fn arrows_across_lines_keep_the_logical_move() {
+    let current = caret(0.0, 0.0);
+    let neighbors = [(1, caret(10.0, 0.0)), (3, caret(0.0, 10.0))];
+    assert_eq!(visual_target(false, 2, current, neighbors), None);
 }

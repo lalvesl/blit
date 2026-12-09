@@ -439,6 +439,27 @@ pub fn drive<C: Context + Clipboard, R: Copy>(
             };
             state.move_to(offset, extend);
         }
+        // arrows follow the screen, which differs from the text order inside right to left runs
+        if focused
+            && let Some(edit @ (Edit::MoveLeft { extend } | Edit::MoveRight { extend })) = editing
+            && (extend || before.0 == before.1)
+        {
+            let mut at = |cx: &mut C, offset: usize| {
+                let offset = map.to_display(state, offset);
+                caret_rect(cx, run, area, state.offset, offset, false)
+            };
+            let current = at(ui.context_mut(), before.0);
+            let previous = previous_boundary(&state.value, before.0);
+            let next = next_boundary(&state.value, before.0);
+            let neighbors = [
+                (previous, at(ui.context_mut(), previous)),
+                (next, at(ui.context_mut(), next)),
+            ];
+            if let Some(target) = visual_target(matches!(edit, Edit::MoveLeft { .. }), before.0, current, neighbors) {
+                (state.cursor, state.anchor) = before;
+                state.move_to(target, extend);
+            }
+        }
         let pointer = if drag.active || drag.released {
             Some((drag.position, true))
         } else if press.activated {
@@ -601,6 +622,29 @@ impl<T: Scalar> State<T> {
         }
         self.last_edit = None;
     }
+}
+
+/// where an arrow key moves the caret on screen from `cursor`, between its two neighboring boundaries
+///
+/// returns `None` when a neighbor sits on another line, where the logical neighbor is right
+pub fn visual_target<T: Scalar>(
+    left: bool,
+    cursor: usize,
+    current: Rect<T>,
+    neighbors: [(usize, Rect<T>); 2],
+) -> Option<usize> {
+    if neighbors.iter().any(|(_, caret)| caret.y != current.y) {
+        return None;
+    }
+    let mut nearest: Option<(usize, T)> = None;
+    for (offset, caret) in neighbors {
+        let beside = if left { caret.x < current.x } else { caret.x > current.x };
+        let closer = nearest.is_none_or(|(_, best)| if left { caret.x > best } else { caret.x < best });
+        if beside && closer {
+            nearest = Some((offset, caret.x));
+        }
+    }
+    Some(nearest.map_or(cursor, |(offset, _)| offset))
 }
 
 /// default text editing bindings
