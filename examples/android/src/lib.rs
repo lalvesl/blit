@@ -49,7 +49,11 @@ impl Application for App {
 #[unsafe(no_mangle)]
 fn android_main(app: AndroidApp) {
     blit_desktop::run_android::<App>(app, WindowAttributes::default(), |_, _, window| {
-        let graphics = cpu::Backend::new(window.clone(), blit_text_parley::Backend::default(), cpu::Config::default())?;
+        let graphics = cpu::Backend::new(
+            window.clone(),
+            blit_text_parley::Backend::default(),
+            cpu::Config::default(),
+        )?;
         Ok((App, DesktopContext::new(window, graphics)))
     })
     .unwrap();
