@@ -22,6 +22,7 @@ web-sys = { version = "0.3", features = [
     "AddEventListenerOptions",
     "CanvasRenderingContext2d",
     "ClipboardEvent",
+    "console",
     "CompositionEvent",
     "CssStyleDeclaration",
     "DataTransfer",

@@ -5,6 +5,7 @@
 use blit::{Actions, Container, Layout, Role, Semantics, Sides, Ui, input::InputMode};
 use blit_gui::{
     color::Color,
+    loader::{ImageSource, ImageTicket, LoadState, SizeHint},
     rectangle::Rectangle,
     style::{Border, BorderRadius},
     text::{Text, TextStyle},
@@ -23,6 +24,7 @@ const SURFACE: Color = Color::rgb(36, 36, 46);
 const TEXT: Color = Color::rgb(235, 235, 240);
 const MUTED: Color = Color::rgb(150, 150, 165);
 const ACCENT: Color = Color::rgb(70, 130, 245);
+const IMAGE: &str = "data:image/bmp;base64,Qk1GAAAAAAAAADYAAAAoAAAAAgAAAAIAAAABABgAAAAAABAAAAATCwAAEwsAAAAAAAAAAAAAAAD/AP8AAAD/AAD///8AAA==";
 
 #[derive(Default)]
 struct App {
@@ -30,6 +32,7 @@ struct App {
     scroll: ScrollState,
     name: TextInputState,
     amount: TextInputState,
+    image: Option<ImageTicket>,
 }
 
 #[wasm_bindgen(start)]
@@ -89,6 +92,24 @@ impl App {
                 Text::new(format_args!("clicked {} times", self.clicks)).style(TextStyle::new().size(16.0).color(TEXT)),
             );
         }
+        // a 2x2 bmp the browser decodes, drawn as its size once it is ready
+        let image = self
+            .image
+            .get_or_insert_with(|| {
+                root.context_mut()
+                    .load_image(ImageSource::Url(IMAGE.into()), SizeHint::default())
+            })
+            .state();
+        let image = match image {
+            LoadState::Pending => "loading an image".to_owned(),
+            LoadState::Ready(handle) => format!("loaded a {}x{} image", handle.size().width, handle.size().height),
+            LoadState::Failed(error) => {
+                web_sys::console::error_1(&format!("the image failed to load: {error:?}").into());
+                format!("the image failed: {error:?}")
+            }
+        };
+        root.child()
+            .insert(Text::new(image.as_str()).style(TextStyle::new().size(14.0).color(MUTED)));
         field(&mut root, &mut self.name, "your name", InputMode::Text);
         field(&mut root, &mut self.amount, "an amount", InputMode::Decimal);
         let mut list = root.child().item(flex::item().grow()).layout(flex::column());
