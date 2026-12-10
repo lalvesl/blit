@@ -927,6 +927,7 @@ mod tests {
         assert!(outer > 0.0);
     }
 
+    // documents the core: a sequence keeps its target until a new one starts, which the web latch infers
     #[test]
     fn a_new_continuous_sequence_goes_to_the_area_under_the_pointer() {
         use blit::input::ScrollPhase::{Moved, Started};
@@ -956,6 +957,7 @@ mod tests {
         step(&mut nest, 150.0, Moved, 510);
         assert!(nest.outer.offset > 0.0);
     }
+
     #[test]
     fn an_area_without_overflow_never_takes_the_wheel() {
         let mut nest = Nest::new(50.0);

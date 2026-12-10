@@ -12,6 +12,10 @@ const IDLE: f64 = 150.0;
 /// the distance the pointer may drift during one sequence, in logical pixels
 const DRIFT: f32 = 4.0;
 
+/// a pointer that moves while wheel events still stream, such as trackpad momentum, keeps the
+/// sequence: it only counts after this long without one, in milliseconds
+const QUIET: f64 = 100.0;
+
 /// what to send for one wheel event
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Step {
@@ -39,7 +43,7 @@ impl WheelLatch {
         }
         let continues = self
             .open
-            .is_some_and(|(last, at)| time - last <= IDLE && far(at, position) <= DRIFT);
+            .is_some_and(|(last, at)| time - last <= IDLE && (time - last <= QUIET || far(at, position) <= DRIFT));
         let end = if continues { None } else { self.open.map(|(_, at)| at) };
         self.open = Some((time, position));
         Step {
@@ -52,10 +56,10 @@ impl WheelLatch {
         }
     }
 
-    /// the pointer moved: ends the open sequence once it left the spot it scrolled at
-    pub fn moved(&mut self, position: (f32, f32)) -> Option<(f32, f32)> {
-        let (_, at) = self.open?;
-        if far(at, position) > DRIFT {
+    /// the pointer moved: ends the open sequence once the pointer left the spot it scrolled at and the wheel went quiet
+    pub fn moved(&mut self, time: f64, position: (f32, f32)) -> Option<(f32, f32)> {
+        let (last, at) = self.open?;
+        if time - last > QUIET && far(at, position) > DRIFT {
             self.open.take().map(|(_, at)| at)
         } else {
             None
@@ -111,18 +115,31 @@ mod tests {
     fn a_wheel_event_elsewhere_starts_a_new_sequence() {
         let mut latch = WheelLatch::default();
         latch.wheel(0.0, HERE, true);
-        let step = latch.wheel(10.0, (300.0, 100.0), true);
+        let step = latch.wheel(120.0, (300.0, 100.0), true);
         assert_eq!(step.phase, ScrollPhase::Started);
         assert_eq!(step.end, Some(HERE));
     }
 
     #[test]
+    fn a_pointer_move_during_a_fast_stream_keeps_the_sequence() {
+        let mut latch = WheelLatch::default();
+        for step in 0..5 {
+            latch.wheel(f64::from(step) * 16.0, HERE, true);
+        }
+        assert_eq!(latch.moved(80.0, (200.0, 100.0)), None);
+        let step = latch.wheel(96.0, (200.0, 100.0), true);
+        assert_eq!(step.phase, ScrollPhase::Moved);
+        assert_eq!(step.end, None);
+        // the same move after a quiet period ends it
+        assert_eq!(latch.moved(96.0 + 200.0, (400.0, 100.0)), Some((200.0, 100.0)));
+    }
+    #[test]
     fn a_pointer_move_ends_the_sequence_and_the_next_event_starts() {
         let mut latch = WheelLatch::default();
         latch.wheel(0.0, HERE, true);
-        assert_eq!(latch.moved((101.0, 101.0)), None);
-        assert_eq!(latch.moved((200.0, 100.0)), Some(HERE));
-        assert_eq!(latch.moved((300.0, 100.0)), None);
+        assert_eq!(latch.moved(10.0, (101.0, 101.0)), None);
+        assert_eq!(latch.moved(300.0, (200.0, 100.0)), Some(HERE));
+        assert_eq!(latch.moved(310.0, (300.0, 100.0)), None);
         let step = latch.wheel(20.0, (200.0, 100.0), true);
         assert_eq!(step.phase, ScrollPhase::Started);
         assert_eq!(step.end, None);
@@ -140,7 +157,7 @@ mod tests {
                 }
             );
         }
-        assert_eq!(latch.moved((500.0, 500.0)), None);
+        assert_eq!(latch.moved(600.0, (500.0, 500.0)), None);
     }
 
     #[test]

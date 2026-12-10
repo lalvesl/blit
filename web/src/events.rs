@@ -197,7 +197,7 @@ fn pointer(host: &Shared, canvas: &web_sys::HtmlCanvasElement) {
                 phase: TouchPhase::Move,
             });
         } else {
-            let ended = host.wheel.moved((position.x, position.y));
+            let ended = host.wheel.moved(event.time_stamp(), (position.x, position.y));
             host.end_wheel(ended, modifiers);
             host.push_input(Input::MouseMove { position, modifiers });
         }
