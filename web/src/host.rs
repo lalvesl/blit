@@ -67,6 +67,8 @@ pub struct Host {
     pub shared: Weak<RefCell<Host>>,
     /// forms the app submitted, which wait for the controls to hold the frame's text
     submits: Vec<String>,
+    /// forms the app confirmed, which are stored once the submit ran
+    confirms: Vec<String>,
 }
 
 pub type Shared = Rc<RefCell<Host>>;
@@ -126,6 +128,7 @@ impl Host {
             rgba: Vec::new(),
             shared: Weak::new(),
             submits: Vec::new(),
+            confirms: Vec::new(),
         }
     }
 
@@ -271,11 +274,16 @@ impl Host {
                 self.submits.push(form.clone());
             }
         }
+        for form in self.tree.form_confirms() {
+            if !self.confirms.contains(form) {
+                self.confirms.push(form.clone());
+            }
+        }
     }
 
     /// hands blit what the browser put into form controls by itself, such as an autofill
     pub fn take_form_changes(&mut self) {
-        for (node, text) in self.forms.changes(self.ime.composing_field()) {
+        for (node, text) in self.forms.changes(self.ime.owned_field()) {
             self.push_input(Input::Action {
                 node,
                 action: blit::Action::SetText(text),
@@ -316,8 +324,7 @@ impl Host {
         }
         self.mirror.place(&self.canvas);
         self.forms.place(&self.canvas);
-        if self.forms.watch > 0 {
-            self.forms.watch -= 1;
+        if self.forms.tick() {
             self.take_form_changes();
         }
         let time = self.started_at.elapsed();
@@ -364,6 +371,9 @@ impl Host {
         self.forms.update(&self.tree, physical, self.ime.composing_field());
         for form in std::mem::take(&mut self.submits) {
             self.forms.submit(&form);
+        }
+        for form in std::mem::take(&mut self.confirms) {
+            self.forms.confirm(&form);
         }
         // a node with a real input takes the keyboard and input method itself, the field would take the focus from it
         let request = if self.mirror.input_has_focus() {
@@ -461,6 +471,7 @@ pub fn frame(host: &Shared) {
         host.redraw();
         host.wake()
     };
+    crate::events::run_deferred(host);
     match wake {
         Wake::Now => request(host),
         Wake::After(wait) => {

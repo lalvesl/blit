@@ -45,8 +45,10 @@ FormMeta::new("login", "email")
 
 ui.form_field(meta, value, selection, multiline); // registers this node for this build
 ui.submit_form("login");                          // the app submitted the group
+ui.confirm_form("login");                         // the submit was accepted, the credentials may be stored
 tree.form_fields();  // FormFieldView { field, bounds, clip, inert }, valid after layout
 tree.form_submits(); // group names submitted in the latest build
+tree.form_confirms(); // group names confirmed in the latest build
 ```
 
 `blit_gui_widget::TextInput::form(meta)` registers the input after it drives. Registration is per build, so a field
@@ -77,10 +79,24 @@ what a manager fills. Nothing is collected unless an input opts in.
   composition, soft keyboard edits, Enter and paste go through blit's text state. Fields without metadata keep the
   hidden fields.
 - **Submit.** After the frame's controls are up to date, a submitted group runs `form.requestSubmit()`; a `submit`
-  listener cancels the navigation (the app handles the data). Where `PasswordCredential` exists (Chromium) the form is
-  also handed to `navigator.credentials.store(new PasswordCredential(form))`, which makes Chrome offer to save even
-  though the page never navigates. A group whose last field disappears has its `<form>` removed, which Chrome reads as
-  the end of a sign in. Firefox and Safari have no credential API and rely on the submit and the removal.
+  listener cancels the navigation (the app handles the data). Nothing is stored yet: a submit the server then rejects,
+  such as for a wrong password, must not be offered for saving. The app calls `Ui::confirm_form` once the submit was
+  accepted, and only then, where `PasswordCredential` exists (Chromium), the form is handed to
+  `navigator.credentials.store(new PasswordCredential(form))`, which makes Chrome offer to save even though the page
+  never navigates. An app without a server confirms in the same build as the submit; a real app confirms after the
+  server accepts, while the form's fields are still built (a group whose last field disappears has its `<form>`
+  removed, which Chrome reads as the end of a sign in, and a confirmation after that finds nothing). Firefox and
+  Safari have no credential API and rely on the submit and the removal.
+- **Value races.** The control the input method owns holds text blit has not built yet (a composition that just
+  committed, such as Android Gboard composing in the middle of a text right after focusing). While the 30 or 180
+  frame watch runs, `ValueSync` therefore ignores that control unless the browser announced a fill for it, and the
+  build that applies the commit writes blit's text back to the control.
+- **DOM churn.** A control remembers the attributes and the placement it was last given and a frame writes only the
+  difference.
+- **Events during a frame.** A focus or composition event the browser dispatches while a frame runs (the host is
+  borrowed) is queued and handled when the frame ends, followed by a frame, instead of dropped. A release event only
+  counts for the element that holds the focus for the input method, so the blur of the control it just let go of
+  does not clear its state.
 - **Accessibility.** With the mirror on, the mirror's `<input>` is the accessible element and takes the keyboard (as
   today, [`Mirror::input_has_focus`]); the form controls get `aria-hidden="true"` so a field is not announced twice, and
   still take fills. With the mirror off the form controls carry `aria-label` and are the only real elements, but

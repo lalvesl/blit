@@ -22,7 +22,7 @@ use web_sys::{
 use crate::{
     context::WebContext,
     events::listen,
-    formsync::{self, ValueSync},
+    formsync::{self, Placement, ValueSync},
     host::Shared,
 };
 
@@ -50,6 +50,10 @@ struct Control {
     form: String,
     multiline: bool,
     key: u32,
+    /// what the control was last given, a frame writes the difference only
+    attributes: Option<Vec<(&'static str, Option<String>)>>,
+    inert: bool,
+    placement: Option<Placement>,
 }
 
 pub struct Forms {
@@ -68,6 +72,8 @@ pub struct Forms {
     pub watch: u32,
     /// keeps a submit from navigating, the app is the one that handles it
     guard: Closure<dyn FnMut(Event)>,
+    /// swallows the failure of storing a credential, one closure for all of them
+    ignore: Closure<dyn FnMut(JsValue)>,
     seen: HashSet<Id>,
 }
 
@@ -117,6 +123,7 @@ impl Forms {
             hidden: false,
             watch: 0,
             guard: Closure::new(|event: Event| event.prevent_default()),
+            ignore: Closure::new(|_: JsValue| {}),
             seen: HashSet::new(),
         })
     }
@@ -212,6 +219,9 @@ impl Forms {
             form: String::new(),
             multiline: field.multiline,
             key,
+            attributes: None,
+            inert: false,
+            placement: None,
         })
     }
 
@@ -248,33 +258,41 @@ impl Forms {
                 control.form.clone_from(&field.meta.form);
                 let _ = form.append_child(&element);
             }
-            for (name, value) in formsync::attributes(&field.meta, field.multiline) {
+            let attributes = formsync::attributes(&field.meta, field.multiline);
+            for (name, value) in formsync::changed_attributes(control.attributes.as_deref(), &attributes) {
                 let _ = match value {
                     Some(value) => element.set_attribute(name, &value),
                     None => element.remove_attribute(name),
                 };
             }
-            let _ = if view.inert {
-                element.set_attribute("inert", "")
-            } else {
-                element.remove_attribute("inert")
-            };
-            let placement = formsync::place(view.bounds, view.clip, factor);
-            let style = element.style();
-            for (name, value) in [
-                ("left", placement.left),
-                ("top", placement.top),
-                ("width", placement.width),
-                ("height", placement.height),
-            ] {
-                let _ = style.set_property(name, &format!("{value}px"));
+            control.attributes = Some(attributes);
+            if control.inert != view.inert {
+                control.inert = view.inert;
+                let _ = if view.inert {
+                    element.set_attribute("inert", "")
+                } else {
+                    element.remove_attribute("inert")
+                };
             }
-            let _ = match placement.inset {
-                Some([top, right, bottom, left]) => {
-                    style.set_property("clip-path", &format!("inset({top}px {right}px {bottom}px {left}px)"))
+            let placement = formsync::place(view.bounds, view.clip, factor);
+            if control.placement != Some(placement) {
+                let style = element.style();
+                for (name, value) in [
+                    ("left", placement.left),
+                    ("top", placement.top),
+                    ("width", placement.width),
+                    ("height", placement.height),
+                ] {
+                    let _ = style.set_property(name, &format!("{value}px"));
                 }
-                None => style.remove_property("clip-path").map(|_| ()),
-            };
+                let _ = match placement.inset {
+                    Some([top, right, bottom, left]) => {
+                        style.set_property("clip-path", &format!("inset({top}px {right}px {bottom}px {left}px)"))
+                    }
+                    None => style.remove_property("clip-path").map(|_| ()),
+                };
+                control.placement = Some(placement);
+            }
             if created {
                 set_value(&element, &field.value);
                 self.sync.created(field.id, &value_of(&element));
@@ -311,15 +329,16 @@ impl Forms {
         self.seen = seen;
     }
 
-    /// what the controls hold that blit does not, for the fields except `skip`
+    /// what the controls hold that blit does not
     ///
-    /// browsers fill controls without an event we can rely on, so frames keep looking while `watch` runs
-    pub fn changes(&mut self, composing: Option<Id>) -> Vec<(Id, String)> {
+    /// browsers fill controls without an event we can rely on, so frames keep looking while `watch` runs. `owned` is the
+    /// field the input method holds, whose text blit has not caught up with, a fill announced for it still counts
+    pub fn changes(&mut self, owned: Option<Id>) -> Vec<(Id, String)> {
         let mut changes = Vec::new();
         for (&id, control) in &self.controls {
             if let Some(text) = self
                 .sync
-                .dom_changed(id, &value_of(&control.element), composing == Some(id))
+                .dom_changed(id, &value_of(&control.element), owned == Some(id))
             {
                 changes.push((id, text));
             }
@@ -327,21 +346,39 @@ impl Forms {
         changes
     }
 
+    /// counts a frame of the watch, which ends when none is left
+    pub fn tick(&mut self) -> bool {
+        if self.watch == 0 {
+            return false;
+        }
+        self.watch -= 1;
+        if self.watch == 0 {
+            self.sync.settled();
+        }
+        true
+    }
+
     /// submits the form the way a click on its submit button would, which is what password managers look for
     ///
-    /// the page never navigates, a guard cancels the default. a browser with the credential management api is also
-    /// handed the sign in explicitly, since a form that stays on screen after a submit does not look like a finished
-    /// sign in to its heuristics
+    /// the page never navigates, a guard cancels the default. nothing is stored yet, the app may still reject the
+    /// sign in, see [`Forms::confirm`]
     pub fn submit(&self, name: &str) {
         let Some(form) = self.forms.get(name) else { return };
         let _ = form.request_submit();
-        store_credential(form);
+    }
+
+    /// the app accepted the submit of the form. a browser with the credential management api is handed the sign in
+    /// explicitly, since a form that stays on screen after a submit does not look like a finished sign in to its
+    /// heuristics
+    pub fn confirm(&self, name: &str) {
+        let Some(form) = self.forms.get(name) else { return };
+        store_credential(form, &self.ignore);
     }
 }
 
 /// `navigator.credentials.store(new PasswordCredential(form))` where the browser has it (Chromium), a promise whose
 /// failure is ignored: the form may have no usable username and password pair, or the user may have declined saving
-fn store_credential(form: &HtmlFormElement) {
+fn store_credential(form: &HtmlFormElement, ignore: &Closure<dyn FnMut(JsValue)>) {
     let global = js_sys::global();
     let Ok(constructor) = js_sys::Reflect::get(&global, &"PasswordCredential".into()) else {
         return;
@@ -372,9 +409,7 @@ fn store_credential(form: &HtmlFormElement) {
     if let Ok(promise) = store.call1(&credentials, &credential)
         && let Ok(promise) = promise.dyn_into::<js_sys::Promise>()
     {
-        let ignore = Closure::once(|_: JsValue| {});
-        let _ = promise.catch(&ignore);
-        ignore.forget();
+        let _ = promise.catch(ignore);
     }
 }
 
@@ -388,6 +423,9 @@ pub fn attach(host: &Shared) {
             .and_then(|name| name.as_string())
             .is_some_and(|name| name == AUTOFILL);
         if announced {
+            if let Some(id) = host.forms.target(&event) {
+                host.forms.sync.announced(id);
+            }
             // Chrome withholds the value of an autofilled password until the page is touched, so look again for a while
             host.forms.watch = 180;
             host.take_form_changes();
@@ -403,7 +441,7 @@ pub fn attach(host: &Shared) {
             }
             let Some(id) = host.forms.target(&event) else { return };
             host.forms.watch = host.forms.watch.max(30);
-            let composing = host.ime.composing_field() == Some(id);
+            let composing = host.ime.owned_field() == Some(id);
             let Some(element) = host.forms.element(id) else { return };
             if let Some(text) = host.forms.sync.dom_changed(id, &value_of(&element), composing) {
                 host.push_input(Input::Action {

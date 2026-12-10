@@ -101,6 +101,21 @@ impl Ime {
         if self.composing { self.id } else { None }
     }
 
+    /// the field a form control of the input method holds, which blit's text may be behind
+    pub fn owned_field(&self) -> Option<blit::Id> {
+        if self.active && self.form.is_some() {
+            self.id
+        } else {
+            None
+        }
+    }
+
+    /// whether `target` is the element that holds the focus for the input method now
+    pub fn holds(&self, target: &web_sys::EventTarget) -> bool {
+        let current: &web_sys::EventTarget = &self.current();
+        current == target
+    }
+
     fn current(&self) -> HtmlElement {
         if let Some(form) = &self.form {
             form.clone()
@@ -151,6 +166,8 @@ impl Ime {
                 let _ = self.current().blur();
                 let _ = canvas.focus();
             }
+            // a control that left the form layer is no longer ours to hold
+            self.form = None;
             return;
         };
         let target = form.map(|(element, _)| element.clone());

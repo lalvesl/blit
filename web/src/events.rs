@@ -1,5 +1,7 @@
 //! turns dom events into blit input
 
+use std::{cell::RefCell, rc::Rc};
+
 use blit::{
     LogicalPoint,
     input::{Input, Key, KeyInput, Modifiers, MouseButton, TouchPhase},
@@ -15,6 +17,30 @@ use crate::{
 
 /// the logical distance of one wheel line, like the desktop loop
 const LINE: f32 = 40.0;
+
+type Deferred = Box<dyn FnOnce(&mut Host)>;
+
+thread_local! {
+    /// handlers of events that arrived while the host was busy
+    static DEFERRED: RefCell<Vec<Deferred>> = const { RefCell::new(Vec::new()) };
+}
+
+/// runs the handlers of the events that arrived during a frame, and asks for a frame to follow them
+///
+/// call it with `host` not borrowed
+pub fn run_deferred(host: &Shared) {
+    let queued = DEFERRED.with(|queue| std::mem::take(&mut *queue.borrow_mut()));
+    if queued.is_empty() {
+        return;
+    }
+    {
+        let mut host = host.borrow_mut();
+        for handler in queued {
+            handler(&mut host);
+        }
+    }
+    request(host);
+}
 
 /// runs `handler` for each `name` event on `target`, then asks for a frame
 pub(crate) fn listen<E: JsCast + 'static>(
@@ -42,15 +68,24 @@ fn add<E: JsCast + 'static>(
     name: &str,
     host: &Shared,
     now: bool,
-    mut handler: impl FnMut(&mut Host, E) + 'static,
+    handler: impl FnMut(&mut Host, E) + 'static,
 ) {
     let shared = host.clone();
+    let handler = Rc::new(RefCell::new(handler));
     let closure = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
-        // an event dispatched while a frame runs, such as a blur from releasing the text area, has no use
-        let Ok(mut host) = shared.try_borrow_mut() else { return };
-        if let Ok(event) = event.dyn_into::<E>() {
-            handler(&mut host, event);
-        }
+        let Ok(event) = event.dyn_into::<E>() else { return };
+        // an event dispatched while a frame runs, such as a blur from releasing the text area, waits for the frame to
+        // end, so the state it reports is not lost
+        let Ok(mut host) = shared.try_borrow_mut() else {
+            let handler = handler.clone();
+            DEFERRED.with(|queue| {
+                queue
+                    .borrow_mut()
+                    .push(Box::new(move |host: &mut Host| (handler.borrow_mut())(host, event)));
+            });
+            return;
+        };
+        (handler.borrow_mut())(&mut host, event);
         drop(host);
         if now {
             frame(&shared);
@@ -412,5 +447,10 @@ fn text(host: &Shared, textarea: &web_sys::HtmlElement, release: &str) {
             host.push_text(&data);
         }
     });
-    listen::<Event>(textarea, release, host, |host, _| host.ime.active = false);
+    listen::<Event>(textarea, release, host, |host, event| {
+        // the release of a control the input method already let go of, such as the one it blurred itself, says nothing
+        if event.target().is_some_and(|target| host.ime.holds(&target)) {
+            host.ime.active = false;
+        }
+    });
 }

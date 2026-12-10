@@ -3,7 +3,7 @@
 //!
 //! see [`crate::forms`] for the dom that applies them
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use blit::{FieldType, FormMeta, Id, Rect, input::InputMode};
 
@@ -50,6 +50,24 @@ pub fn attributes(meta: &FormMeta, multiline: bool) -> Vec<(&'static str, Option
         attributes.push(("type", Some(type_attribute(meta.field_type).to_owned())));
     }
     attributes
+}
+
+/// the attributes of `next` that differ from what `applied` already put on the control, the first application leaves
+/// out the ones that are unset
+pub fn changed_attributes(
+    applied: Option<&[(&'static str, Option<String>)]>,
+    next: &[(&'static str, Option<String>)],
+) -> Vec<(&'static str, Option<String>)> {
+    next.iter()
+        .filter(|(name, value)| match applied {
+            Some(applied) => applied
+                .iter()
+                .find(|(old, _)| old == name)
+                .is_none_or(|(_, old)| old != value),
+            None => value.is_some(),
+        })
+        .cloned()
+        .collect()
 }
 
 /// where a control sits in the container that follows the canvas, in css pixels
@@ -102,6 +120,8 @@ struct Seen {
 #[derive(Debug, Default)]
 pub struct ValueSync {
     seen: HashMap<Id, Seen>,
+    /// fields the browser announced a fill for, which may change even while an input method owns them
+    announced: HashSet<Id>,
 }
 
 impl ValueSync {
@@ -118,6 +138,7 @@ impl ValueSync {
 
     pub fn forget(&mut self, id: Id) {
         self.seen.remove(&id);
+        self.announced.remove(&id);
     }
 
     /// whether the control must be written `blit`, the value of the field in this build
@@ -141,15 +162,30 @@ impl ValueSync {
         }
     }
 
+    /// the browser announced a fill of the control, so its next change comes from the browser even where the input
+    /// method owns the field
+    pub fn announced(&mut self, id: Id) {
+        self.announced.insert(id);
+    }
+
+    /// no fill is expected any more
+    pub fn settled(&mut self) {
+        self.announced.clear();
+    }
+
     /// the text blit takes when the control holds `dom` now, `None` when nothing came from the browser
     ///
-    /// an autofill, a password manager or a drop changes a control without blit's help. a composing control is left
-    /// alone, its text reaches blit when the composition ends
-    pub fn dom_changed(&mut self, id: Id, dom: &str, composing: bool) -> Option<String> {
+    /// an autofill, a password manager or a drop changes a control without blit's help. a `held` control is left
+    /// alone: one in the middle of a composition, whose text reaches blit when it ends, and the one the input method
+    /// owns, which holds text blit has not built yet, such as a composition that just committed. a fill announced for
+    /// the control still gets through
+    pub fn dom_changed(&mut self, id: Id, dom: &str, held: bool) -> Option<String> {
+        let announced = self.announced.contains(&id);
         let seen = self.seen.get_mut(&id)?;
-        if composing || seen.dom == dom {
+        if (held && !announced) || seen.dom == dom {
             return None;
         }
+        self.announced.remove(&id);
         seen.dom = dom.to_owned();
         if seen.blit == dom {
             return None;
@@ -216,6 +252,21 @@ mod tests {
         );
         // a textarea has no type
         assert!(!attributes.iter().any(|(name, _)| *name == "type"));
+    }
+
+    #[test]
+    fn only_changed_attributes_are_applied() {
+        let meta = FormMeta::new("f", "n").required(true).invalid(true);
+        let first = attributes(&meta, false);
+        // the first application skips what is unset
+        let initial = changed_attributes(None, &first);
+        assert!(initial.iter().all(|(_, value)| value.is_some()));
+        assert!(initial.iter().any(|(name, _)| *name == "required"));
+        // nothing changed, nothing to write
+        assert!(changed_attributes(Some(&first), &first).is_empty());
+        // a flag turned off is removed, the rest stands
+        let next = attributes(&meta.clone().invalid(false), false);
+        assert_eq!(changed_attributes(Some(&first), &next), [("aria-invalid", None)]);
     }
 
     #[test]
@@ -315,6 +366,37 @@ mod tests {
         assert!(sync.blit_changed(id(1), "a", false));
         // the control reads back before the write was recorded
         assert_eq!(sync.dom_changed(id(1), "a", false), None);
+    }
+
+    #[test]
+    fn a_composition_commit_in_the_watch_window_is_not_an_edit() {
+        let mut sync = ValueSync::default();
+        sync.created(id(1), "ab");
+        // the input method committed "abXY" into the control, blit takes it with the next build and the frame looked
+        // at the control first
+        assert_eq!(sync.dom_changed(id(1), "abXY", true), None);
+        // the build applied the commit, blit's text goes back to the control and the sides agree
+        assert!(sync.blit_changed(id(1), "abXY", false));
+        sync.wrote(id(1), "abXY");
+        assert_eq!(sync.dom_changed(id(1), "abXY", true), None);
+        assert_eq!(sync.dom_changed(id(1), "abXY", false), None);
+    }
+
+    #[test]
+    fn an_announced_fill_reaches_blit_on_the_owned_field() {
+        let mut sync = ValueSync::default();
+        sync.created(id(1), "");
+        sync.announced(id(1));
+        assert_eq!(sync.dom_changed(id(1), "ada", true), Some("ada".into()));
+        // one announcement is one fill
+        assert_eq!(sync.dom_changed(id(1), "adam", true), None);
+        // an announcement for another field changes nothing here
+        sync.created(id(2), "");
+        sync.announced(id(1));
+        assert_eq!(sync.dom_changed(id(2), "x", true), None);
+        sync.forget(id(1));
+        sync.created(id(1), "");
+        assert_eq!(sync.dom_changed(id(1), "x", true), None);
     }
 
     #[test]
