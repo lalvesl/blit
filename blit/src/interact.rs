@@ -575,7 +575,7 @@ impl<T: Scalar> InteractionState<T> {
                             | input::Key::Character(' ')
                     );
             }
-            Input::None | Input::Text(_) | Input::Action { .. } => {}
+            Input::None | Input::Text(_) | Input::Composition { .. } | Input::Action { .. } => {}
         }
         let hover = self
             .mouse_position

@@ -329,6 +329,11 @@ impl<'ui, C: Context> Ui<'ui, C> {
         (node < inside && inside <= tree.old_nodes[node].subtree_end as usize).then_some(focused)
     }
 
+    /// tells the host this node is the focused text input, see [`Tree::text_input`]
+    pub fn request_text_input(&mut self, request: TextInputRequest<C::Scalar>) {
+        self.tree.text_input = Some(request);
+    }
+
     /// the id of this node's structural parent, or its own for the root
     pub fn parent_id(&self) -> Id {
         let nodes = &self.tree.nodes;

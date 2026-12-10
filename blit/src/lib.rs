@@ -157,7 +157,7 @@ use self::{
     animation::{AnimationState, MotionState, Playback},
     arena::{BumpArena, BumpId},
     focus::Navigation,
-    input::{Input, KeyInput, MouseButton, ScrollPhase, TouchPhase},
+    input::{Input, KeyInput, MouseButton, ScrollPhase, TextInputRequest, TouchPhase},
     interact::InteractionState,
     internal::{
         animator::Animator,
@@ -308,6 +308,7 @@ pub struct Tree<C: Context> {
     timers: Vec<TimerState>,
     /// focus requested during this build, applied once it resolves
     focus: FocusRequest,
+    text_input: Option<TextInputRequest<C::Scalar>>,
 
     //
     // node kinds & storage
@@ -362,6 +363,7 @@ impl<C: Context> Default for Tree<C> {
             motions: Vec::new(),
             timers: Vec::new(),
             focus: FocusRequest::Keep,
+            text_input: None,
 
             layout_kinds: Vec::new(),
             bump: BumpArena::default(),
@@ -381,6 +383,13 @@ impl<C: Context> Default for Tree<C> {
 }
 
 impl<C: Context> Tree<C> {
+    /// what the focused text input asked for in the last build
+    ///
+    /// hosts enable their input method and place its candidate window from this, and disable it on `None`
+    pub fn text_input(&self) -> Option<&TextInputRequest<C::Scalar>> {
+        self.text_input.as_ref()
+    }
+
     /// rebuilds the tree for one input
     ///
     /// call [`Self::layout`] after every build, as the next build reads that layout
@@ -421,6 +430,7 @@ impl<C: Context> Tree<C> {
         self.slots.begin();
         self.focus = FocusRequest::Keep;
         self.navigation.begin();
+        self.text_input = None;
         self.measures.clear();
         self.paints.clear();
         self.aux.clear();

@@ -13,6 +13,7 @@ pub mod layout;
 pub mod popover;
 pub mod resize;
 pub mod scroll;
+pub mod selectable;
 pub mod split;
 pub mod text_input;
 

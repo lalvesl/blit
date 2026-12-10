@@ -16,7 +16,7 @@ use winit::{
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy as WinitEventLoopProxy},
     keyboard::{Key as WindowKey, NamedKey},
     platform::pump_events::{EventLoopExtPumpEvents, PumpStatus},
-    window::{Window, WindowAttributes, WindowId},
+    window::{ImePurpose, Window, WindowAttributes, WindowId},
 };
 
 #[cfg(feature = "accesskit")]
@@ -122,6 +122,7 @@ impl<A: Application> Session<A> {
                         occluded: false,
                         inputs: Vec::new(),
                         cursor: None,
+                        ime: None,
                         modifiers: Modifiers::NONE,
                         started_at: Instant::now(),
                         error: None,
@@ -212,9 +213,19 @@ struct Runner<A: Application> {
     occluded: bool,
     inputs: Vec<Input<f32>>,
     cursor: Option<PhysicalPosition<f64>>,
+    ime: Option<ImeState>,
     modifiers: Modifiers,
     started_at: Instant,
     error: Option<RunError>,
+}
+
+/// what the window's input method was last told
+#[derive(Clone, Copy, PartialEq)]
+struct ImeState {
+    id: blit::Id,
+    password: bool,
+    position: PhysicalPosition<f64>,
+    size: PhysicalSize<f64>,
 }
 
 #[derive(Clone, Copy)]
@@ -289,6 +300,39 @@ impl<A: Application> Runner<A> {
         }
     }
 
+    /// enables the input method while a text input is focused and keeps its candidate window at the caret
+    fn sync_ime(&mut self) {
+        let scale = self.scale() as f64;
+        let state = self.tree.text_input().map(|request| ImeState {
+            id: request.id,
+            password: request.password,
+            position: PhysicalPosition::new(request.caret.x as f64 * scale, request.caret.y as f64 * scale),
+            size: PhysicalSize::new(request.caret.width as f64 * scale, request.caret.height as f64 * scale),
+        });
+        if state == self.ime {
+            return;
+        }
+        // another input starts afresh, so a composition left in the input method is dropped
+        let restart = self.ime.zip(state).is_some_and(|(previous, state)| previous.id != state.id);
+        if restart {
+            self.window.set_ime_allowed(false);
+        }
+        if restart || self.ime.is_none() != state.is_none() {
+            self.window.set_ime_allowed(state.is_some());
+        }
+        if let Some(state) = state {
+            if restart || self.ime.is_none_or(|previous| previous.password != state.password) {
+                self.window.set_ime_purpose(if state.password {
+                    ImePurpose::Password
+                } else {
+                    ImePurpose::Normal
+                });
+            }
+            self.window.set_ime_cursor_area(state.position, state.size);
+        }
+        self.ime = state;
+    }
+
     fn cancel_inputs(&mut self) {
         self.modifiers = Modifiers::NONE;
         self.inputs.push(Input::Cancel);
@@ -351,6 +395,7 @@ impl<A: Application> Runner<A> {
                 clipboard.request_paste(self.proxy.clone());
             }
         }
+        self.sync_ime();
         if !can_render {
             self.context.as_mut().profiler.cancel_frame();
             self.tree.request_frame();
@@ -384,7 +429,10 @@ impl<A: Application> Runner<A> {
 }
 
 impl<A: Application> ApplicationHandler<Event<A::Input>> for Runner<A> {
-    fn resumed(&mut self, _: &ActiveEventLoop) {}
+    fn resumed(&mut self, _: &ActiveEventLoop) {
+        // a new window knows nothing of what the input method was told
+        self.ime = None;
+    }
 
     fn user_event(&mut self, _: &ActiveEventLoop, event: Event<A::Input>) {
         let request_frame = match event {
@@ -630,6 +678,12 @@ impl<A: Application> ApplicationHandler<Event<A::Input>> for Runner<A> {
                 self.window.request_redraw();
                 self.push_text(&text);
             }
+            WindowEvent::Ime(ime) => {
+                if let Some(input) = composition(ime) {
+                    self.window.request_redraw();
+                    self.push_input(input);
+                }
+            }
             WindowEvent::Touch(touch) => {
                 let position = logical_position(touch.location, self.scale());
                 self.window.request_redraw();
@@ -672,5 +726,39 @@ fn logical_position(position: PhysicalPosition<f64>, scale_factor: f32) -> Logic
     LogicalPoint {
         x: (position.x / scale_factor as f64) as f32,
         y: (position.y / scale_factor as f64) as f32,
+    }
+}
+
+/// the composition an input method event updates, an ended one clears it
+fn composition(ime: Ime) -> Option<Input<f32>> {
+    match ime {
+        Ime::Preedit(text, cursor) => Some(Input::Composition { text, cursor }),
+        Ime::Disabled => Some(Input::Composition {
+            text: String::new(),
+            cursor: None,
+        }),
+        Ime::Enabled | Ime::Commit(_) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preedit_becomes_a_composition() {
+        assert_eq!(
+            composition(Ime::Preedit("ni".into(), Some((1, 2)))),
+            Some(Input::Composition {
+                text: "ni".into(),
+                cursor: Some((1, 2)),
+            })
+        );
+        assert_eq!(
+            composition(Ime::Preedit(String::new(), None)),
+            composition(Ime::Disabled)
+        );
+        assert_eq!(composition(Ime::Enabled), None);
+        assert_eq!(composition(Ime::Commit("x".into())), None);
     }
 }

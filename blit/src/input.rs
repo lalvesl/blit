@@ -1,6 +1,6 @@
 use alloc::string::String;
 
-use crate::{Action, Id, Point};
+use crate::{Action, Id, Point, Rect};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Input<T> {
@@ -37,12 +37,51 @@ pub enum Input<T> {
         phase: ScrollPhase,
     },
     Text(String),
+    /// the text an input method is composing, replacing any previous composition
+    ///
+    /// an empty `text` ends the composition. committed text arrives as [`Input::Text`].
+    Composition {
+        text: String,
+        /// the caret or selected byte range within `text`
+        cursor: Option<(usize, usize)>,
+    },
     Key(KeyInput),
     /// assistive technology asks the node to act, see [`Semantics`](crate::Semantics)
     Action {
         node: Id,
         action: Action,
     },
+}
+
+/// what kind of keyboard a text input wants, for hosts that can adapt
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum InputMode {
+    #[default]
+    Text,
+    /// digits and a decimal separator
+    Decimal,
+    /// digits only
+    Numeric,
+    Telephone,
+    Email,
+    Url,
+    Search,
+}
+
+/// the focused text input's needs from the host, set while it builds
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextInputRequest<T> {
+    /// the requesting node, which changes when focus moves to another input
+    pub id: Id,
+    /// the caret, where an input method places its candidate window
+    pub caret: Rect<T>,
+    pub mode: InputMode,
+    /// the text is secret, so no input method learning or suggestions
+    pub password: bool,
+    /// the edited text, empty for a password, for hosts that mirror it into a native text field
+    pub value: String,
+    /// the selected byte range of `value`, equal ends for a caret
+    pub selection: (usize, usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
