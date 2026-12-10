@@ -4,6 +4,8 @@
 //! word: [`GlyphKey::glyph`] is a word id and [`GlyphKey::size`] the physical size, so a word is
 //! drawn once per size and every later frame composites its cached coverage
 //!
+//! the text scale (`TextSystem::set_text_scale`) multiplies sizes and absolute line heights when a run is registered
+//!
 //! limits: rich text spans only recolor, per-span font attributes and settings are ignored, text
 //! does not shape across words, and overflow ellipsis clips
 //!
@@ -98,6 +100,7 @@ pub struct CanvasText {
     words: HashMap<u32, Word>,
     next_word: u32,
     frame: u64,
+    text_scale: f32,
 }
 
 impl CanvasText {
@@ -115,6 +118,7 @@ impl CanvasText {
             words: HashMap::new(),
             next_word: 0,
             frame: 0,
+            text_scale: 1.0,
         }
     }
 
@@ -261,6 +265,12 @@ impl TextSystem for CanvasText {
         if !style.size.is_finite() || style.size <= 0.0 {
             return TextRun(0);
         }
+        // the scale is part of the run, so a change never serves a layout measured at the old size
+        let size = style.size * self.text_scale;
+        let line_height = match style.line_height {
+            LineHeight::Absolute(height) => LineHeight::Absolute(height * self.text_scale),
+            relative => relative,
+        };
         let face = Face {
             weight: style.weight,
             italic: style.style != FontStyle::Normal,
@@ -275,8 +285,8 @@ impl TextSystem for CanvasText {
         }
         self.faces.insert(Self::face_key(face), face);
         let mut hasher = std::hash::DefaultHasher::new();
-        (text, style.size.to_bits(), Self::face_key(face)).hash(&mut hasher);
-        match style.line_height {
+        (text, size.to_bits(), Self::face_key(face)).hash(&mut hasher);
+        match line_height {
             LineHeight::Metrics(value) => (0u8, value.to_bits()).hash(&mut hasher),
             LineHeight::Absolute(value) => (1u8, value.to_bits()).hash(&mut hasher),
         }
@@ -290,8 +300,8 @@ impl TextSystem for CanvasText {
             .and_modify(|run| run.used = true)
             .or_insert_with(|| Run {
                 text: text.into(),
-                size: style.size,
-                line_height: style.line_height,
+                size,
+                line_height,
                 face,
                 spans: spans.iter().map(|span| span.range.clone()).collect(),
                 used: true,
@@ -494,5 +504,15 @@ impl TextSystem for CanvasText {
             let words = &self.words;
             self.word_ids.retain(|_, id| words.contains_key(id));
         }
+    }
+
+    fn set_text_scale(&mut self, scale: f32) {
+        if scale.is_finite() && scale > 0.0 {
+            self.text_scale = scale;
+        }
+    }
+
+    fn text_scale(&self) -> f32 {
+        self.text_scale
     }
 }

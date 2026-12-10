@@ -11,6 +11,7 @@ use blit::{
     input::{Input, Modifiers},
 };
 use blit_cpu::Pixel as _;
+use blit_gui::Context as _;
 use wasm_bindgen::{Clamped, JsCast, prelude::*};
 use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, ImageData, Window};
 use web_time::Instant;
@@ -33,8 +34,12 @@ pub struct Host {
     pub mirror: Mirror,
     started_at: Instant,
     background: Pixel,
-    /// physical pixels per logical pixel
+    /// physical pixels per logical pixel, the device pixel ratio times the zoom
     pub scale: f32,
+    /// physical pixels per css pixel before the zoom, the device pixel ratio
+    ratio: f32,
+    /// the text scale the text system was given
+    text_scale: f32,
     /// physical pixels per css pixel
     pub pixels_per_css: f64,
     /// the canvas size in device pixels as the resize observer last reported it
@@ -56,6 +61,9 @@ pub struct Host {
 }
 
 pub type Shared = Rc<RefCell<Host>>;
+
+const SCALE_MIN: f32 = 0.25;
+const SCALE_MAX: f32 = 8.0;
 
 enum Wake {
     Now,
@@ -91,6 +99,8 @@ impl Host {
             started_at: Instant::now(),
             background: Pixel::from_rgb(background.red, background.green, background.blue),
             scale: 1.0,
+            ratio: 1.0,
+            text_scale: 1.0,
             pixels_per_css: 1.0,
             device_size: None,
             modifiers: Modifiers::NONE,
@@ -137,9 +147,25 @@ impl Host {
             renderer.invalidate_all();
             self.tree.request_frame();
         }
-        if self.scale != ratio as f32 {
-            self.scale = ratio as f32;
-            renderer.set_scale(self.scale);
+        self.ratio = ratio as f32;
+        self.sync_scales();
+    }
+
+    /// applies the scales the app set on the context, the zoom multiplies the device pixel ratio and the text scale
+    /// goes to the text system, a change is drawn by the next frame
+    fn sync_scales(&mut self) {
+        let scales = self.context.scales.sanitized(SCALE_MIN, SCALE_MAX);
+        self.context.scales = scales;
+        let renderer = &mut self.context.renderer;
+        let scale = scales.physical(self.ratio);
+        if self.scale != scale {
+            self.scale = scale;
+            renderer.set_scale(scale);
+            self.tree.request_frame();
+        }
+        if self.text_scale != scales.text {
+            self.text_scale = scales.text;
+            renderer.text().set_text_scale(scales.text);
             self.tree.request_frame();
         }
     }
@@ -260,6 +286,8 @@ impl Host {
             self.context.pending_paste = self.incoming_paste.take();
             self.build(info, Input::None);
         }
+        // scales the app changed while building apply to the frame that follows
+        self.sync_scales();
         // text the widgets did not ask for is stale by the next paste
         self.incoming_paste = None;
         self.tree.paint(

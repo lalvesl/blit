@@ -47,7 +47,11 @@ pub fn run(
     let ime = Ime::new(&canvas)?;
     let mirror = Mirror::new(&canvas)?;
     let host: Shared = Rc::new(RefCell::new(Host::new(
-        WebContext::new(text, config.renderer),
+        {
+            let mut context = WebContext::new(text, config.renderer);
+            context.scales = config.scales;
+            context
+        },
         Box::new(app),
         canvas,
         window,

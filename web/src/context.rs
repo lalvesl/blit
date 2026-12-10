@@ -2,6 +2,7 @@ use blit::{Corners, LogicalRect, Paint};
 use blit_cpu::{PackedPixel, Renderer, Scanline, VecBuffer};
 use blit_gui::{
     image::{ImageData, ImageFit, ImageHandle},
+    scale::Scales,
     text::TextSystem,
     video::{VideoHandle, VideoMode},
 };
@@ -15,6 +16,12 @@ pub(crate) type Cpu = Renderer<VecBuffer<Pixel>, Scanline>;
 /// owns the software renderer, like `DesktopContext<cpu::Backend>` does on the desktop
 pub struct WebContext {
     pub(crate) renderer: Cpu,
+    /// zoom and text scale, applied from the next frame
+    ///
+    /// zoom multiplies the device pixel ratio and the text scale multiplies every font size. the browser's own
+    /// zoom already changes the device pixel ratio, so this is for zoom inside the page. values are limited to
+    /// 0.25 to 8
+    pub scales: Scales,
     pub(crate) paste_requested: bool,
     pub(crate) pending_paste: Option<String>,
     pub(crate) clips: Clips,
@@ -29,6 +36,7 @@ impl WebContext {
     pub(crate) fn new(text: Box<dyn TextSystem>, config: blit_cpu::RendererConfig) -> Self {
         Self {
             renderer: Renderer::new(VecBuffer::new(1, 1), text, config).strategy(Scanline::default()),
+            scales: Scales::IDENTITY,
             paste_requested: false,
             pending_paste: None,
             clips: Clips::default(),

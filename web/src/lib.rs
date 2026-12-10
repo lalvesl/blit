@@ -124,6 +124,8 @@ pub struct WebConfig {
     pub background: Color,
     pub renderer: blit_cpu::RendererConfig,
     pub accessibility: Accessibility,
+    /// the zoom and text scale to start with, see [`WebContext::scales`]
+    pub scales: blit_gui::scale::Scales,
 }
 
 impl Default for WebConfig {
@@ -134,6 +136,7 @@ impl Default for WebConfig {
             background: Color::BLACK,
             renderer: blit_cpu::RendererConfig::default(),
             accessibility: Accessibility::default(),
+            scales: blit_gui::scale::Scales::IDENTITY,
         }
     }
 }
