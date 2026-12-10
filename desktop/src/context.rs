@@ -28,6 +28,7 @@ pub struct DesktopContext<G> {
     pub(crate) clipboard: Option<Clipboard>,
     pub(crate) paste_requested: bool,
     pub(crate) pending_paste: Option<String>,
+    pub(crate) preferences_dirty: bool,
 }
 
 impl<G: GraphicsBackend> DesktopContext<G> {
@@ -58,7 +59,18 @@ impl<G: GraphicsBackend> DesktopContext<G> {
             clipboard,
             paste_requested: false,
             pending_paste: None,
+            preferences_dirty: false,
         }
+    }
+}
+
+impl<G> DesktopContext<G> {
+    /// asks the host to call [`Application::preferences`](crate::Application::preferences) again
+    ///
+    /// use it after changing state that function reads, such as an in-app reduced motion toggle.
+    /// the new preferences apply to the build after the current one
+    pub fn refresh_preferences(&mut self) {
+        self.preferences_dirty = true;
     }
 }
 

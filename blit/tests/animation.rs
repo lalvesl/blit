@@ -145,6 +145,7 @@ fn tween_retargeting() {
             Tween::new(1.0, Easing::EASE_IN_QUAD),
             options,
             Duration::ZERO,
+            false,
             true,
         );
         let animation = Tween::new(2.0, Easing::LINEAR);
@@ -157,7 +158,15 @@ fn tween_retargeting() {
         ] {
             assert_eq!(
                 animator
-                    .advance([120.0], [true], animation, options, Duration::from_millis(millis), true)
+                    .advance(
+                        [120.0],
+                        [true],
+                        animation,
+                        options,
+                        Duration::from_millis(millis),
+                        false,
+                        true
+                    )
                     .0,
                 [expected[usize::from(restart)]],
             );
@@ -167,22 +176,62 @@ fn tween_retargeting() {
 
     let mut animator = Animator::new([0.0], Animation::default());
     let linear = Tween::new(1.0, Easing::LINEAR);
-    animator.advance([100.0], [true], linear, options, Duration::ZERO, true);
-    animator.advance([120.0], [true], linear, options, Duration::from_millis(500), true);
+    animator.advance([100.0], [true], linear, options, Duration::ZERO, false, true);
+    animator.advance(
+        [120.0],
+        [true],
+        linear,
+        options,
+        Duration::from_millis(500),
+        false,
+        true,
+    );
     let mut restarted = animator.clone();
-    animator.advance([-20.0], [true], linear, options, Duration::from_millis(750), true);
+    animator.advance(
+        [-20.0],
+        [true],
+        linear,
+        options,
+        Duration::from_millis(750),
+        false,
+        true,
+    );
     let value = animator
-        .advance([-20.0], [true], linear, options, Duration::from_millis(1000), true)
+        .advance(
+            [-20.0],
+            [true],
+            linear,
+            options,
+            Duration::from_millis(1000),
+            false,
+            true,
+        )
         .0[0];
     assert!((value - 68.65234).abs() < 0.0001);
     let restart = AnimationOptions {
         restart: true,
         ..options
     };
-    restarted.advance([-20.0], [true], linear, restart, Duration::from_millis(750), true);
+    restarted.advance(
+        [-20.0],
+        [true],
+        linear,
+        restart,
+        Duration::from_millis(750),
+        false,
+        true,
+    );
     assert_eq!(
         restarted
-            .advance([-20.0], [true], linear, restart, Duration::from_millis(1000), true)
+            .advance(
+                [-20.0],
+                [true],
+                linear,
+                restart,
+                Duration::from_millis(1000),
+                false,
+                true
+            )
             .0,
         [56.171875]
     );
@@ -194,6 +243,7 @@ fn tween_retargeting() {
                 Animation::default(),
                 options,
                 Duration::from_millis(1100),
+                false,
                 true
             )
             .0,
@@ -212,22 +262,40 @@ fn tween_retargeting_carries_velocity() {
         let now = Duration::from_millis(millis);
         let next = now + Duration::from_micros(100);
         let mut unchanged = animator.clone();
-        let position = unchanged.advance([previous], [true], animation, options, now, true).0;
-        let continuing = unchanged.advance([previous], [true], animation, options, next, true).0[0];
+        let position = unchanged
+            .advance([previous], [true], animation, options, now, false, true)
+            .0;
+        let continuing = unchanged
+            .advance([previous], [true], animation, options, next, false, true)
+            .0[0];
         assert_eq!(
-            animator.advance([target], [true], animation, options, now, false).0,
+            animator
+                .advance([target], [true], animation, options, now, false, false)
+                .0,
             position
         );
         assert_eq!(
-            animator.advance([target], [true], animation, options, now, true).0,
+            animator
+                .advance([target], [true], animation, options, now, false, true)
+                .0,
             position
         );
-        let value = animator.advance([target], [true], animation, options, next, true).0[0];
+        let value = animator
+            .advance([target], [true], animation, options, next, false, true)
+            .0[0];
         assert!((value - continuing).abs() < 0.001);
         previous = target;
     }
     assert_eq!(
-        animator.advance([previous], [true], animation, options, Duration::from_secs(2), true),
+        animator.advance(
+            [previous],
+            [true],
+            animation,
+            options,
+            Duration::from_secs(2),
+            false,
+            true
+        ),
         ([previous], [false])
     );
 }
@@ -241,26 +309,58 @@ fn delay_holds_before_moving() {
         let mut animator = Animator::new([0.0], Animation::default());
         for millis in [0, 250, 500] {
             assert_eq!(
-                animator.advance([100.0], [true], animation, options, Duration::from_millis(millis), true),
+                animator.advance(
+                    [100.0],
+                    [true],
+                    animation,
+                    options,
+                    Duration::from_millis(millis),
+                    false,
+                    true
+                ),
                 ([0.0], [true])
             );
         }
         let value = animator
-            .advance([100.0], [true], animation, options, Duration::from_millis(750), true)
+            .advance(
+                [100.0],
+                [true],
+                animation,
+                options,
+                Duration::from_millis(750),
+                false,
+                true,
+            )
             .0[0];
         assert!(value > 0.0 && value < 100.0);
         assert_eq!(
-            animator.advance([100.0], [true], animation, options, Duration::from_secs(10), true),
+            animator.advance(
+                [100.0],
+                [true],
+                animation,
+                options,
+                Duration::from_secs(10),
+                false,
+                true
+            ),
             ([100.0], [false])
         );
 
         // reverting during the hold never moves
         let mut animator = Animator::new([0.0], Animation::default());
-        animator.advance([100.0], [true], animation, options, Duration::ZERO, true);
+        animator.advance([100.0], [true], animation, options, Duration::ZERO, false, true);
         for millis in [250, 750, 1000, 1500] {
             assert_eq!(
                 animator
-                    .advance([0.0], [true], animation, options, Duration::from_millis(millis), true)
+                    .advance(
+                        [0.0],
+                        [true],
+                        animation,
+                        options,
+                        Duration::from_millis(millis),
+                        false,
+                        true
+                    )
                     .0,
                 [0.0]
             );
@@ -313,12 +413,12 @@ fn spring_retargeting_and_velocity() {
     let options = AnimationOptions::default();
     let spring = Spring::new(0.500, 0.3);
     let mut animator = Animator::new([0.0], Animation::default());
-    animator.advance([1.0], [true], spring, options, Duration::ZERO, true);
+    animator.advance([1.0], [true], spring, options, Duration::ZERO, false, true);
     let time = Duration::from_millis(30);
-    let position = animator.advance([1.0], [true], spring, options, time, true).0[0];
+    let position = animator.advance([1.0], [true], spring, options, time, false, true).0[0];
     let mut restarted = animator.clone();
     assert_eq!(
-        animator.advance([-1.0], [true], spring, options, time, true).0,
+        animator.advance([-1.0], [true], spring, options, time, false, true).0,
         [position]
     );
     let restart = AnimationOptions {
@@ -326,24 +426,40 @@ fn spring_retargeting_and_velocity() {
         ..options
     };
     assert_eq!(
-        restarted.advance([-1.0], [true], spring, restart, time, true).0,
+        restarted.advance([-1.0], [true], spring, restart, time, false, true).0,
         [position]
     );
     assert!(
         animator
-            .advance([-1.0], [true], spring, options, time + Duration::from_millis(1), true)
+            .advance(
+                [-1.0],
+                [true],
+                spring,
+                options,
+                time + Duration::from_millis(1),
+                false,
+                true
+            )
             .0[0]
             > position
     );
     assert!(
         restarted
-            .advance([-1.0], [true], spring, restart, time + Duration::from_millis(1), true)
+            .advance(
+                [-1.0],
+                [true],
+                spring,
+                restart,
+                time + Duration::from_millis(1),
+                false,
+                true
+            )
             .0[0]
             < position
     );
     assert_eq!(
         animator
-            .advance([-1.0], [true], spring, options, Duration::from_secs(10), true)
+            .advance([-1.0], [true], spring, options, Duration::from_secs(10), false, true)
             .0,
         [-1.0]
     );
@@ -354,10 +470,10 @@ fn spring_retargeting_and_velocity() {
         velocity: Some(-10.0),
         ..options
     };
-    launched.advance([1.0], [true], spring, launch, Duration::ZERO, true);
+    launched.advance([1.0], [true], spring, launch, Duration::ZERO, false, true);
     assert!(
         launched
-            .advance([1.0], [true], spring, launch, Duration::from_millis(1), true)
+            .advance([1.0], [true], spring, launch, Duration::from_millis(1), false, true)
             .0[0]
             < 0.0
     );
@@ -367,34 +483,34 @@ fn spring_retargeting_and_velocity() {
         velocity: Some(5.0),
         ..options
     };
-    at_target.advance([0.0], [true], spring, launch, Duration::ZERO, true);
+    at_target.advance([0.0], [true], spring, launch, Duration::ZERO, false, true);
     assert!(
         at_target
-            .advance([0.0], [true], spring, launch, Duration::from_millis(10), true)
+            .advance([0.0], [true], spring, launch, Duration::from_millis(10), false, true)
             .0[0]
             > 0.0
     );
     assert_eq!(
         at_target
-            .advance([0.0], [true], spring, launch, Duration::from_secs(10), true)
+            .advance([0.0], [true], spring, launch, Duration::from_secs(10), false, true)
             .0,
         [0.0]
     );
-    at_target.advance([0.0], [true], spring, launch, Duration::from_secs(11), true);
+    at_target.advance([0.0], [true], spring, launch, Duration::from_secs(11), false, true);
     assert!(!at_target.is_active());
 
     let mut tween = Animator::new([0.0], Animation::default());
     let linear = Tween::new(1.0, Easing::Function(|t| (t, 1.0)));
-    tween.advance([1.0], [true], linear, options, Duration::ZERO, true);
+    tween.advance([1.0], [true], linear, options, Duration::ZERO, false, true);
     assert_eq!(
         tween
-            .advance([0.5], [true], spring, options, Duration::from_millis(500), true)
+            .advance([0.5], [true], spring, options, Duration::from_millis(500), false, true)
             .0,
         [0.5]
     );
     assert!(
         tween
-            .advance([0.5], [true], spring, options, Duration::from_millis(501), true)
+            .advance([0.5], [true], spring, options, Duration::from_millis(501), false, true)
             .0[0]
             > 0.5
     );
@@ -407,22 +523,22 @@ fn spring_to_tween_carries_velocity() {
     for easing in [Easing::LINEAR, Easing::EASE_IN_QUAD, Easing::EASE_OUT_QUAD] {
         for restart in [false, true] {
             let mut animator = Animator::new([0.0], Animation::default());
-            animator.advance([1.0], [true], spring, options, Duration::ZERO, true);
+            animator.advance([1.0], [true], spring, options, Duration::ZERO, false, true);
             let now = Duration::from_millis(30);
             let next = now + Duration::from_micros(100);
-            let position = animator.advance([1.0], [true], spring, options, now, false).0[0];
-            let continuing = animator.advance([1.0], [true], spring, options, next, false).0[0];
+            let position = animator.advance([1.0], [true], spring, options, now, false, false).0[0];
+            let continuing = animator.advance([1.0], [true], spring, options, next, false, false).0[0];
             let tween = Tween::new(1.0, easing);
             let options = AnimationOptions { restart, ..options };
             assert_eq!(
-                animator.advance([-1.0], [true], tween, options, now, false).0,
+                animator.advance([-1.0], [true], tween, options, now, false, false).0,
                 [position]
             );
             assert_eq!(
-                animator.advance([-1.0], [true], tween, options, now, true).0,
+                animator.advance([-1.0], [true], tween, options, now, false, true).0,
                 [position]
             );
-            let value = animator.advance([-1.0], [true], tween, options, next, true).0[0];
+            let value = animator.advance([-1.0], [true], tween, options, next, false, true).0[0];
             let speed = (value - position) / 0.0001;
             let expected =
                 (-1.0 - position) * easing.sample(0.0).1 + if restart { 0.0 } else { (continuing - position) / 0.0001 };
@@ -431,7 +547,7 @@ fn spring_to_tween_carries_velocity() {
                 "{easing:?}, {restart}: {speed} != {expected}"
             );
             assert_eq!(
-                animator.advance([-1.0], [true], tween, options, Duration::from_secs(2), true),
+                animator.advance([-1.0], [true], tween, options, Duration::from_secs(2), false, true),
                 ([-1.0], [false]),
             );
         }
@@ -453,6 +569,7 @@ fn explicit_velocity_overrides_carried_velocity() {
                     restart,
                     velocity: Some(velocity),
                     delay: 0.0,
+                    essential: false,
                 };
                 let mut animator = Animator::new([0.0], Animation::default());
                 let mut now = Duration::ZERO;
@@ -465,24 +582,30 @@ fn explicit_velocity_overrides_carried_velocity() {
                         }
                     };
                     assert_eq!(
-                        animator.advance([target], [true], animation, options, now, false).0,
+                        animator
+                            .advance([target], [true], animation, options, now, false, false)
+                            .0,
                         position
                     );
                     assert_eq!(
-                        animator.advance([target], [true], animation, options, now, true).0,
+                        animator
+                            .advance([target], [true], animation, options, now, false, true)
+                            .0,
                         position
                     );
                     now += Duration::from_micros(100);
-                    let value = animator.advance([target], [true], animation, options, now, true).0[0];
+                    let value = animator
+                        .advance([target], [true], animation, options, now, false, true)
+                        .0[0];
                     let speed = (value - position[0]) / 0.0001;
                     assert!((speed - expected).abs() < 0.02, "{animation:?}: {speed} != {expected}");
                 }
                 assert_eq!(
-                    animator.advance([-1.0], [true], animation, options, Duration::from_secs(10), true),
+                    animator.advance([-1.0], [true], animation, options, Duration::from_secs(10), false, true),
                     ([-1.0], [false]),
                 );
                 assert_eq!(
-                    animator.advance([-1.0], [true], animation, options, Duration::from_secs(11), true),
+                    animator.advance([-1.0], [true], animation, options, Duration::from_secs(11), false, true),
                     ([-1.0], [false]),
                 );
             }
@@ -500,21 +623,37 @@ fn spring_timestep_and_bounce() {
             ..options
         };
         let mut direct = Animator::new([0.0], Animation::default());
-        direct.advance([10.0], [true], spring, options, Duration::ZERO, true);
+        direct.advance([10.0], [true], spring, options, Duration::ZERO, false, true);
         let mut divided = direct.clone();
         let expected = direct
-            .advance([10.0], [true], spring, options, Duration::from_millis(100), true)
+            .advance([10.0], [true], spring, options, Duration::from_millis(100), false, true)
             .0[0];
         let mut actual = 0.0;
         for millis in 1..=100 {
             actual = divided
-                .advance([10.0], [true], spring, options, Duration::from_millis(millis), true)
+                .advance(
+                    [10.0],
+                    [true],
+                    spring,
+                    options,
+                    Duration::from_millis(millis),
+                    false,
+                    true,
+                )
                 .0[0];
         }
         assert!((actual - expected).abs() < 0.0001, "{bounce}: {actual} != {expected}");
         assert!(
             direct
-                .advance([10.0], [true], spring, options, Duration::from_secs(100_000), true)
+                .advance(
+                    [10.0],
+                    [true],
+                    spring,
+                    options,
+                    Duration::from_secs(100_000),
+                    false,
+                    true
+                )
                 .0[0]
                 .is_finite()
         );
@@ -525,7 +664,7 @@ fn spring_timestep_and_bounce() {
     let mut animator = Animator::new([0.0], Animation::default());
     let instant = Spring::new(0.0, 0.3);
     assert_eq!(
-        animator.advance([10.0], [true], instant, options, Duration::ZERO, true),
+        animator.advance([10.0], [true], instant, options, Duration::ZERO, false, true),
         ([10.0], [false])
     );
 }
@@ -537,13 +676,13 @@ fn integer_springs_preserve_fractional_motion() {
     let base = 2_000_000_000;
     let mut cells = Animator::new([base], Animation::default());
     let mut pixels = Animator::new([0.0], Animation::default());
-    cells.advance([base + 8], [true], spring, options, Duration::ZERO, true);
-    pixels.advance([8.0], [true], spring, options, Duration::ZERO, true);
+    cells.advance([base + 8], [true], spring, options, Duration::ZERO, false, true);
+    pixels.advance([8.0], [true], spring, options, Duration::ZERO, false, true);
     let mut cell = base;
     for millis in 1..=2000 {
         let time = Duration::from_millis(millis);
-        cell = cells.advance([base + 8], [true], spring, options, time, true).0[0];
-        let pixel = pixels.advance([8.0], [true], spring, options, time, true).0[0];
+        cell = cells.advance([base + 8], [true], spring, options, time, false, true).0[0];
+        let pixel = pixels.advance([8.0], [true], spring, options, time, false, true).0[0];
         assert!(((cell - base) as f32 - pixel).abs() <= 0.50001);
     }
     assert_eq!(cell, base + 8);

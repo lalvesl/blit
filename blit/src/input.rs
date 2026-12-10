@@ -1,6 +1,6 @@
 use alloc::string::String;
 
-use crate::{Action, Id, Point, Rect};
+use crate::{Action, Id, Point, Preferences, Rect};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Input<T> {
@@ -51,6 +51,8 @@ pub enum Input<T> {
         node: Id,
         action: Action,
     },
+    /// replaces the system preferences from this frame on
+    Preferences(Preferences),
 }
 
 /// what kind of keyboard a text input wants, for hosts that can adapt

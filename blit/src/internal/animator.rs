@@ -41,6 +41,7 @@ impl<T: Scalar, const N: usize> Animator<T, N> {
         animation: impl Into<Animation>,
         mut options: AnimationOptions,
         now: Duration,
+        reduced: bool,
         commit: bool,
     ) -> ([T; N], [bool; N]) {
         let mut animation = animation.into();
@@ -93,10 +94,11 @@ impl<T: Scalar, const N: usize> Animator<T, N> {
         }
         let retarget =
             previous_animation != animation || relaunch || (0..N).any(|i| enabled[i] && targets[i] != self.targets[i]);
-        let instant = match animation {
-            Animation::Tween(tween) => tween.duration == 0.0,
-            Animation::Spring(spring) => spring.duration == 0.0,
-        };
+        let instant = (reduced && !options.essential)
+            || match animation {
+                Animation::Tween(tween) => tween.duration == 0.0,
+                Animation::Spring(spring) => spring.duration == 0.0,
+            };
         let start = core::array::from_fn(|i| targets[i].delta(self.targets[i]) + displacement[i]);
         let values = core::array::from_fn(|i| {
             if !enabled[i] || instant {

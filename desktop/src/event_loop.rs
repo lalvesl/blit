@@ -3,7 +3,7 @@ use std::time::Duration;
 use std::{sync::Arc, time::Instant};
 
 use blit::{
-    FrameInfo, LogicalPoint, Size, Tree,
+    ColorScheme, FrameInfo, LogicalPoint, Preferences, Size, Tree,
     input::{Input, Key, KeyInput, Modifiers, MouseButton, ScrollPhase},
 };
 use blit_executor::LocalExecutor;
@@ -19,7 +19,7 @@ use winit::{
     event::{ElementState, Ime, MouseButton as WinitMouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy as WinitEventLoopProxy},
     keyboard::{Key as WindowKey, NamedKey},
-    window::{ImePurpose, Window, WindowAttributes, WindowId},
+    window::{ImePurpose, Theme, Window, WindowAttributes, WindowId},
 };
 
 #[cfg(feature = "accesskit")]
@@ -175,6 +175,7 @@ where
                 error: None,
             };
             runner.resize(size)?;
+            runner.update_preferences();
             Ok(runner)
         };
         match setup() {
@@ -360,6 +361,22 @@ impl<A: Application> Runner<A> {
         event_loop.exit();
     }
 
+    /// sends the app's preferences, built from what the system reports, with the next frame
+    fn update_preferences(&mut self) {
+        let system = Preferences {
+            color_scheme: match self.window.theme() {
+                Some(Theme::Light) => ColorScheme::Light,
+                Some(Theme::Dark) => ColorScheme::Dark,
+                None => ColorScheme::NoPreference,
+            },
+            ..Preferences::default()
+        };
+        let preferences = self.app.preferences(system);
+        self.inputs.push(Input::Preferences(preferences));
+        self.tree.request_frame();
+        self.window.request_redraw();
+    }
+
     fn push_text(&mut self, text: &str) {
         if text.is_empty() {
             return;
@@ -493,6 +510,9 @@ impl<A: Application> Runner<A> {
                 .profiler
                 .mark(stages.layout, || self.started_at.elapsed());
         }
+        if std::mem::take(&mut self.context.as_mut().preferences_dirty) {
+            self.update_preferences();
+        }
         {
             let desktop = self.context.as_mut();
             if std::mem::take(&mut desktop.paste_requested)
@@ -568,6 +588,9 @@ impl<A: Application> ApplicationHandler<Event<A::Input>> for Runner<A> {
         let request_frame = match event {
             Event::Input(input) => {
                 self.app.input(input);
+                if std::mem::take(&mut self.context.as_mut().preferences_dirty) {
+                    self.update_preferences();
+                }
                 true
             }
             Event::TasksReady => self.executor.run_ready(&mut self.app),
@@ -640,6 +663,7 @@ impl<A: Application> ApplicationHandler<Event<A::Input>> for Runner<A> {
                 self.render_deferred = true;
                 self.cancel_inputs();
             }
+            WindowEvent::ThemeChanged(_) => self.update_preferences(),
             WindowEvent::RedrawRequested => self.redraw(event_loop),
             WindowEvent::ModifiersChanged(state) => {
                 let state = state.state();

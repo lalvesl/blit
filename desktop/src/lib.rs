@@ -181,6 +181,15 @@ pub trait Application: Sized + 'static {
     /// receives a value sent through the [`EventLoopProxy`]
     fn input(&mut self, input: Self::Input);
 
+    /// returns the preferences the app runs with, given what the system reports
+    ///
+    /// called at startup, whenever the system theme changes, and after
+    /// [`DesktopContext::refresh_preferences`] was called from `build` or `input`. the desktop host only detects the
+    /// color scheme, so this is also where an app overrides reduced motion, contrast or text scale
+    fn preferences(&mut self, system: blit::Preferences) -> blit::Preferences {
+        system
+    }
+
     /// builds the ui for a frame
     fn build(&mut self, ui: blit::Ui<'_, Self::Context>);
 }

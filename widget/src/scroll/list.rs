@@ -567,6 +567,7 @@ fn advance_request<C: Context>(
                 animation,
                 AnimationOptions::default(),
                 ui.time(),
+                ui.preferences().reduced_motion,
                 true,
             );
             let step = value[0] - request.applied + request.remainder;
@@ -596,7 +597,15 @@ fn advance_request<C: Context>(
             let animator = request
                 .animator
                 .get_or_insert_with(|| Animator::new([(current - target) as f32], Animation::default()));
-            animator.advance([0.0], [true], animation, AnimationOptions::default(), ui.time(), true);
+            animator.advance(
+                [0.0],
+                [true],
+                animation,
+                AnimationOptions::default(),
+                ui.time(),
+                ui.preferences().reduced_motion,
+                true,
+            );
             let min = -(target as f32);
             let max = count.map_or(f32::INFINITY, |count| (count.saturating_sub(1) as f64 - target) as f32);
             let remaining = animator.clamp(0, min, max, ui.time());

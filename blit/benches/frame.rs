@@ -235,6 +235,7 @@ fn motions(bencher: divan::Bencher, count: usize, animation: Animation, size: bo
         animation,
         restart: false,
         delay: 0.0,
+        essential: false,
         lift: None,
         properties: if size {
             blit::MotionProps::SIZE

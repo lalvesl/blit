@@ -9,7 +9,7 @@ use blit::{
     Animation, AnimationOptions, Axis, Constraints, Contact, ContactId, ContactSource, Context, Corners, Easing, Fit,
     FrameInfo, Id, Interact, InteractCx, Layout, LayoutCx, Motion,
     Phase::{Cancelled, Ended, Held, Started},
-    Place, PlaceCx, Point, Rect, Scope, Size, Spring, Tree, Tween,
+    Place, PlaceCx, Point, Preferences, Rect, Scope, Size, Spring, Tree, Tween,
     input::{
         Input, Modifiers, MouseButton, ScrollPhase, TouchPhase,
         TouchPhase::{Cancel, Down, Move, Up},
@@ -21,6 +21,7 @@ mod bump;
 mod focus;
 mod interact;
 mod semantics;
+mod preferences;
 mod tree;
 
 type Ui<'a> = blit::Ui<'a, TestContext>;

@@ -252,6 +252,12 @@ impl<'ui, C: Context> Ui<'ui, C> {
         )
     }
 
+    /// the user's system preferences as of this frame
+    #[inline]
+    pub fn preferences(&self) -> &Preferences {
+        &self.tree.preferences
+    }
+
     /// loops `tween` from 0 to 1, keyed by this node and call site
     #[inline]
     #[track_caller]
@@ -715,17 +721,18 @@ fn animate_target<C: Context>(
     let call = Call::new(target_id, location);
     // cleared so stored options stay equal across frames and do not retarget
     let initial = options.initial.take().unwrap_or(target);
+    let reduced = tree.preferences.reduced_motion;
     let state = AnimationState::update(&mut tree.animations, call, initial);
     match &mut state.playback {
         Playback::Target(animator) => {
             animator
-                .advance([target], [true], animation, options, tree.time, true)
+                .advance([target], [true], animation, options, tree.time, reduced, true)
                 .0[0]
         }
         Playback::Loop { value, .. } => {
             let mut animator = Animator::new([*value], Animation::default());
             let value = animator
-                .advance([target], [true], animation, options, tree.time, true)
+                .advance([target], [true], animation, options, tree.time, reduced, true)
                 .0[0];
             state.playback = Playback::Target(animator);
             value
