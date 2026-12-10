@@ -557,14 +557,21 @@ pub fn drive<C: Context + Clipboard, R: Copy>(
     } else if focused && (response.changed || (state.cursor, state.anchor) != before) {
         ui.request_frame();
     }
+    let mut flags = SemanticState::NONE;
+    if multiline {
+        flags |= SemanticState::MULTILINE;
+    }
     let mut semantics = Semantics::new(Role::TextInput)
         .label(label)
-        .value(Value::Text(StrSource::Borrowed(&state.value)))
         .actions(Actions::FOCUS | Actions::SET_VALUE)
         .focusable(true);
-    if multiline {
-        semantics = semantics.state(SemanticState::MULTILINE);
+    // a password is not described to assistive technology, which would read the secret aloud
+    if password {
+        flags |= SemanticState::PASSWORD;
+    } else {
+        semantics = semantics.value(Value::Text(StrSource::Borrowed(&state.value)));
     }
+    semantics = semantics.state(flags);
     ui.semantics(semantics);
     (response, run)
 }

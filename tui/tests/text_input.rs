@@ -357,3 +357,29 @@ fn editing_ends_a_composition() {
     assert_eq!(harness.state.preedit(), None);
     assert_eq!(harness.state.value(), "a");
 }
+
+#[test]
+fn password_inputs_are_marked_and_keep_their_value_from_assistive_technology() {
+    use blit::SemanticState;
+
+    let mut context = TuiContext::new(TuiRenderer::new(RendererConfig::new().columns(20).rows(1)));
+    let mut tree = Tree::default();
+    tree.set_semantics(true);
+    let mut state = TextInputState::default();
+    state.set_value("secret");
+    tree.build(
+        &mut context,
+        FrameInfo::new(Size::new(20, 1)),
+        Duration::ZERO,
+        Input::None,
+        |ui: Ui<'_>| {
+            TextInput::new(&mut state).password(true).label("pin").build(ui);
+        },
+    );
+    tree.layout(&mut context);
+    let semantics = tree.semantics().unwrap();
+    let root = semantics.root();
+    assert_eq!(root.state(), SemanticState::PASSWORD);
+    assert!(root.value().is_none());
+    assert_eq!(root.label(), Some("pin"));
+}
