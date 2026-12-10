@@ -78,3 +78,19 @@ fn a_clipped_field_reports_its_clip() {
     assert_eq!(fields[1].clip, fields[1].bounds);
     assert_eq!(fields[0].clip, Rect::new(0.0, 0.0, 100.0, 100.0));
 }
+
+#[test]
+fn a_confirmation_is_reported_once_per_build() {
+    let (mut tree, mut context) = tree(Size::new(100.0, 100.0));
+    render(&mut tree, &mut context, |ui| {
+        let mut root = ui.layout(Column);
+        root.confirm_form("login");
+        root.confirm_form("login");
+    });
+    assert_eq!(tree.form_confirms(), ["login"]);
+    assert!(tree.form_submits().is_empty());
+    render(&mut tree, &mut context, |ui| {
+        ui.layout(Column);
+    });
+    assert!(tree.form_confirms().is_empty());
+}

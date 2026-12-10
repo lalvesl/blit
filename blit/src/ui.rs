@@ -374,6 +374,17 @@ impl<'ui, C: Context> Ui<'ui, C> {
         }
     }
 
+    /// tells the host the submit of the form group `form` was accepted, such as by a server, see
+    /// [`Tree::form_confirms`](crate::Tree::form_confirms)
+    ///
+    /// a host with a password manager offers to save the credentials of the group only now, a submit the app went on
+    /// to reject, such as for a wrong password, must not be confirmed
+    pub fn confirm_form(&mut self, form: &str) {
+        if !self.tree.form_confirms.iter().any(|confirmed| confirmed == form) {
+            self.tree.form_confirms.push(form.into());
+        }
+    }
+
     /// the id of this node's structural parent, or its own for the root
     pub fn parent_id(&self) -> Id {
         let nodes = &self.tree.nodes;

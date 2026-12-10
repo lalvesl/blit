@@ -319,6 +319,8 @@ pub struct Tree<C: Context> {
     form_fields: Vec<FormField>,
     /// forms the app submitted in this build
     form_submits: Vec<alloc::string::String>,
+    /// forms the app confirmed in this build
+    form_confirms: Vec<alloc::string::String>,
 
     //
     // node kinds & storage
@@ -378,6 +380,7 @@ impl<C: Context> Default for Tree<C> {
             text_input: None,
             form_fields: Vec::new(),
             form_submits: Vec::new(),
+            form_confirms: Vec::new(),
 
             layout_kinds: Vec::new(),
             bump: BumpArena::default(),
@@ -450,6 +453,13 @@ impl<C: Context> Tree<C> {
         &self.form_submits
     }
 
+    /// the forms the app confirmed in the latest build, by group name
+    ///
+    /// a confirmation says the submit was accepted, a host with a password manager stores the credentials only then
+    pub fn form_confirms(&self) -> &[alloc::string::String] {
+        &self.form_confirms
+    }
+
     /// rebuilds the tree for one input
     ///
     /// call [`Self::layout`] after every build, as the next build reads that layout
@@ -493,6 +503,7 @@ impl<C: Context> Tree<C> {
         self.text_input = None;
         self.form_fields.clear();
         self.form_submits.clear();
+        self.form_confirms.clear();
         self.measures.clear();
         self.paints.clear();
         self.aux.clear();
