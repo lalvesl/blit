@@ -37,6 +37,9 @@ let
       text = ''
         APP_NAME="${name}"
         export BLIT_TEST_FONT="${pkgs.mononoki}/share/fonts/opentype/mononoki-Regular.otf"
+        export BLIT_TEST_FALLBACK_FONT="${pkgs.dejavu_fonts.minimal}/share/fonts/truetype/DejaVuSans.ttf"
+        export BLIT_TEST_ICON_FONT="${pkgs.font-awesome}/share/fonts/opentype/Font Awesome 7 Free-Solid-900.otf"
+        export BLIT_TEST_EMOJI_FONT="${pkgs.noto-fonts-color-emoji}/share/fonts/noto/NotoColorEmoji.ttf"
         export PKG_CONFIG_PATH="${lib.makeSearchPathOutput "dev" "lib/pkgconfig" (with pkgs; [ fontconfig freetype expat zlib bzip2 libpng brotli ])}"
         export LD_LIBRARY_PATH="${lib.makeLibraryPath runtimeLibs}"
         export VK_ADD_DRIVER_FILES="${pkgs.mesa}/share/vulkan/icd.d"
