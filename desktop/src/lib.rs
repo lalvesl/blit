@@ -1,15 +1,37 @@
 //! runs blit in a native window
 //!
-//! supports wayland on linux, macos, and windows
+//! supports wayland and x11 on linux, macos, windows, android, and ios
+//!
+//! the clipboard works on wayland, macos, and windows only, copy and paste are no-ops on x11, android, and ios
 //!
 //! implement [`Application`] and pass it to [`run`]
 //!
-//! use [`Session::pump`] when the application owns its loop
+//! use [`Session::pump`] when the application owns its loop, which every platform but ios allows
 //!
 //! pick a renderer with a feature
 //!
 //! - `cpu` renders on the cpu with [`cpu::Backend`]
 //! - `wgpu` renders with wgpu with [`wgpu::Backend`]
+//! - `gles` adds the opengl backend to wgpu as a fallback for gpus without vulkan, on linux and android
+//!
+//! # mobile
+//!
+//! the event loop suspends and resumes the graphics with the app: [`GraphicsBackend::suspend`] drops the window surface
+//! and [`GraphicsBackend::resume`] recreates it, because android destroys the surface when the app is backgrounded
+//!
+//! [`DesktopContext::set_soft_keyboard`] raises the on-screen keyboard, and [`DesktopContext::safe_area`] and
+//! [`DesktopContext::keyboard_inset`] carry the insets the layout should respect
+//!
+//! on android, build the app as a `cdylib`, export `android_main`, and start with `run_android`, which hands the
+//! `AndroidApp` to the event loop. winit `android-native-activity` is enabled, so no java code is needed
+//!
+//! ```ignore
+//! #[unsafe(no_mangle)]
+//! fn android_main(app: blit_desktop::winit::platform::android::activity::AndroidApp) {
+//!     blit_desktop::run_android::<MyApp>(app, WindowAttributes::default(), |proxy, tasks, window| { /* ... */ })
+//!         .unwrap();
+//! }
+//! ```
 //!
 //! the default `accesskit` feature exposes the semantic tree to screen readers while one is attached.
 //! on linux it pulls in a D-Bus stack (`zbus` and `atspi`, through `accesskit_unix`) that every
@@ -21,17 +43,23 @@
 //! wrap [`DesktopContext`] in your own struct, implement [`AsMut<DesktopContext<G>>`](AsMut) and
 //! [`blit::Context`], and forward the [`blit`](blit#context) capability traits your widgets use
 
-#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-compile_error!("blit-desktop currently supports Linux, macOS, and Windows only");
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "android",
+    target_os = "ios"
+)))]
+compile_error!("blit-desktop supports Linux, macOS, Windows, Android, and iOS only");
 
 pub use blit_executor::{Borrow, Project, TaskCx, TaskId, TaskScope};
 pub use winit;
 
-pub use self::{
-    context::DesktopContext,
-    event_loop::{Session, run},
-    zoom::ZoomControls,
-};
+#[cfg(target_os = "android")]
+pub use self::event_loop::run_android;
+#[cfg(not(target_os = "ios"))]
+pub use self::event_loop::Session;
+pub use self::{context::DesktopContext, event_loop::run, zoom::ZoomControls};
 pub use blit_gui::scale::Scales;
 
 #[cfg(feature = "accesskit")]
@@ -94,6 +122,18 @@ pub trait GraphicsBackend: blit_gui::Context + 'static {
     fn push_clip(&mut self, area: LogicalRect, radius: BorderRadius);
 
     fn pop_clip(&mut self);
+
+    /// releases the window surface when the platform destroys it, for example when an android app is backgrounded
+    ///
+    /// no frames are rendered until [`resume`](Self::resume) succeeds
+    fn suspend(&mut self) {}
+
+    /// recreates the window surface released by [`suspend`](Self::suspend)
+    ///
+    /// the event loop calls [`resize`](Self::resize) right after
+    fn resume(&mut self) -> Result<(), GraphicsError> {
+        Ok(())
+    }
 
     /// registers backend specific stages with the frame profiler
     fn register_profiler(&mut self, _profiler: &mut FrameProfiler) {}

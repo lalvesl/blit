@@ -16,7 +16,8 @@ use crate::{GraphicsBackend, GraphicsError};
 
 pub struct Backend {
     window: Arc<Window>,
-    surface: Surface<Arc<Window>, Arc<Window>>,
+    context: Context<Arc<Window>>,
+    surface: Option<Surface<Arc<Window>, Arc<Window>>>,
     renderer: Renderer<DesktopBuffer, Scanline>,
     damage: Vec<Rect>,
     stages: Stages,
@@ -29,7 +30,8 @@ impl Backend {
         let renderer = Renderer::new(DesktopBuffer::new(1, 1), Box::new(text), config).strategy(Scanline::default());
         Ok(Self {
             window,
-            surface,
+            context,
+            surface: Some(surface),
             renderer,
             damage: Vec::new(),
             stages: Stages::default(),
@@ -94,11 +96,22 @@ impl GraphicsBackend for Backend {
         let (Some(width), Some(height)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
             return Ok(());
         };
-        self.surface.resize(width, height)?;
+        if let Some(surface) = &mut self.surface {
+            surface.resize(width, height)?;
+        }
         self.renderer
             .buffer_mut()
             .resize(size.width as usize, size.height as usize);
         self.renderer.invalidate_all();
+        Ok(())
+    }
+
+    fn suspend(&mut self) {
+        self.surface = None;
+    }
+
+    fn resume(&mut self) -> Result<(), GraphicsError> {
+        self.surface = Some(Surface::new(&self.context, self.window.clone())?);
         Ok(())
     }
 
@@ -126,7 +139,10 @@ impl GraphicsBackend for Backend {
     }
 
     fn render(&mut self, profiler: &mut FrameProfiler, started_at: Instant) -> Result<bool, GraphicsError> {
-        let mut buffer = self.surface.buffer_mut()?;
+        let Some(surface) = &mut self.surface else {
+            return Ok(false);
+        };
+        let mut buffer = surface.buffer_mut()?;
         let age = buffer.age();
         profiler.mark(self.stages.present, || started_at.elapsed());
         self.renderer.buffer_mut().set(&mut buffer);

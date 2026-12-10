@@ -1,7 +1,6 @@
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+#[cfg(not(target_os = "ios"))]
+use std::time::Duration;
+use std::{sync::Arc, time::Instant};
 
 use blit::{
     FrameInfo, LogicalPoint, Size, Tree,
@@ -10,13 +9,16 @@ use blit::{
 use blit_executor::LocalExecutor;
 use blit_gui::scale::Scales;
 use blit_profile::StageId;
+#[cfg(not(target_os = "ios"))]
+use winit::event_loop::EventLoopBuilder;
+#[cfg(not(target_os = "ios"))]
+use winit::platform::pump_events::{EventLoopExtPumpEvents, PumpStatus};
 use winit::{
     application::ApplicationHandler,
     dpi::{PhysicalPosition, PhysicalSize},
     event::{ElementState, Ime, MouseButton as WinitMouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy as WinitEventLoopProxy},
     keyboard::{Key as WindowKey, NamedKey},
-    platform::pump_events::{EventLoopExtPumpEvents, PumpStatus},
     window::{ImePurpose, Window, WindowAttributes, WindowId},
 };
 
@@ -27,6 +29,7 @@ use crate::{Application, EventLoopProxy, GraphicsBackend, GraphicsError, RunErro
 pub enum Event<T> {
     Input(T),
     TasksReady,
+    #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
     Paste(String),
     #[cfg(feature = "accesskit")]
     Access(accesskit_winit::Event),
@@ -40,6 +43,7 @@ impl<T> From<accesskit_winit::Event> for Event<T> {
 }
 
 /// runs the desktop event loop, see [`Session::new`] for initialization
+#[cfg(not(target_os = "ios"))]
 pub fn run<A: Application>(
     window: WindowAttributes,
     init: impl FnOnce(EventLoopProxy<A::Input>, TaskScope<A>, Arc<Window>) -> Result<(A, A::Context), GraphicsError>,
@@ -55,7 +59,160 @@ pub fn run<A: Application>(
     runner.error.map_or(Ok(()), Err)
 }
 
+/// runs the desktop event loop
+///
+/// ios has no pumped event loop, so the window is created and `init` runs once the event loop starts
+#[cfg(target_os = "ios")]
+pub fn run<A: Application>(
+    window: WindowAttributes,
+    init: impl FnOnce(EventLoopProxy<A::Input>, TaskScope<A>, Arc<Window>) -> Result<(A, A::Context), GraphicsError>,
+) -> Result<(), RunError> {
+    let event_loop = EventLoop::<Event<A::Input>>::with_user_event().build()?;
+    let input = EventLoopProxy {
+        inner: event_loop.create_proxy(),
+    };
+    // bootstrap is the whole handler here, so every `ApplicationHandler` method `Runner` implements must be
+    // forwarded by it too, or ios silently drops those events
+    let mut bootstrap = Bootstrap {
+        pending: Some((window, input, init)),
+        runner: None,
+        error: None,
+    };
+    event_loop.run_app(&mut bootstrap)?;
+    if let Some(error) = bootstrap.error.take() {
+        return Err(error);
+    }
+    bootstrap.runner.and_then(|runner| runner.error).map_or(Ok(()), Err)
+}
+
+/// runs the event loop of an android app, see [`run`]
+///
+/// `app` is the handle passed to `android_main`
+#[cfg(target_os = "android")]
+pub fn run_android<A: Application>(
+    app: winit::platform::android::activity::AndroidApp,
+    window: WindowAttributes,
+    init: impl FnOnce(EventLoopProxy<A::Input>, TaskScope<A>, Arc<Window>) -> Result<(A, A::Context), GraphicsError>,
+) -> Result<(), RunError> {
+    use winit::platform::android::EventLoopBuilderExtAndroid;
+
+    let Session {
+        event_loop,
+        mut runner,
+        active,
+    } = Session::with_builder(window, init, |builder| {
+        builder.with_android_app(app);
+    })?;
+    if active {
+        event_loop.run_app(&mut runner)?;
+    }
+    runner.error.map_or(Ok(()), Err)
+}
+
+struct Bootstrap<A: Application, F> {
+    pending: Option<(WindowAttributes, EventLoopProxy<A::Input>, F)>,
+    runner: Option<Runner<A>>,
+    error: Option<RunError>,
+}
+
+impl<A, F> ApplicationHandler<Event<A::Input>> for Bootstrap<A, F>
+where
+    A: Application,
+    F: FnOnce(EventLoopProxy<A::Input>, TaskScope<A>, Arc<Window>) -> Result<(A, A::Context), GraphicsError>,
+{
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        let Some((window, input, init)) = self.pending.take() else {
+            if let Some(runner) = &mut self.runner {
+                runner.resumed(event_loop);
+            }
+            return;
+        };
+        let setup = || -> Result<Runner<A>, RunError> {
+            // the adapter has to exist before the window is first shown
+            #[cfg(feature = "accesskit")]
+            let (window, visible) = (window.clone().with_visible(false), window.visible);
+            let window = Arc::new(event_loop.create_window(window)?);
+            let proxy = input.inner.clone();
+            #[cfg(feature = "accesskit")]
+            let access = Access::new(event_loop, &window, proxy.clone());
+            #[cfg(feature = "accesskit")]
+            window.set_visible(visible);
+            let size = window.inner_size();
+            let wake = proxy.clone();
+            let executor = LocalExecutor::new(move || {
+                let _ = wake.send_event(Event::TasksReady);
+            });
+            let (app, mut context) = init(input, executor.root(), window.clone())?;
+            let desktop = context.as_mut();
+            let scales = desktop.scales.sanitized(SCALE_MIN, SCALE_MAX);
+            desktop.scales = scales;
+            apply_scales(&mut desktop.graphics, window.scale_factor() as f32, scales);
+            let stages = Stages {
+                build: desktop.profiler.register("build"),
+                layout: desktop.profiler.register("layout"),
+                paint: desktop.profiler.register("paint"),
+            };
+            desktop.graphics.register_profiler(&mut desktop.profiler);
+            let mut runner = Runner {
+                app,
+                executor,
+                context,
+                stages,
+                tree: Tree::default(),
+                proxy,
+                #[cfg(feature = "accesskit")]
+                access,
+                window,
+                applied: scales,
+                render_deferred: false,
+                occluded: false,
+                suspended: false,
+                inputs: Vec::new(),
+                cursor: None,
+                ime: None,
+                modifiers: Modifiers::NONE,
+                started_at: Instant::now(),
+                error: None,
+            };
+            runner.resize(size)?;
+            Ok(runner)
+        };
+        match setup() {
+            Ok(runner) => self.runner = Some(runner),
+            Err(error) => {
+                self.error = Some(error);
+                event_loop.exit();
+            }
+        }
+    }
+
+    fn suspended(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(runner) = &mut self.runner {
+            runner.suspended(event_loop);
+        }
+    }
+
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event<A::Input>) {
+        if let Some(runner) = &mut self.runner {
+            runner.user_event(event_loop, event);
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, window_id: WindowId, event: WindowEvent) {
+        if let Some(runner) = &mut self.runner {
+            runner.window_event(event_loop, window_id, event);
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(runner) = &mut self.runner {
+            runner.about_to_wait(event_loop);
+        }
+    }
+}
+
 /// owns the desktop event loop and application
+#[cfg(not(target_os = "ios"))]
 pub struct Session<A: Application> {
     // drop runner before event_loop so the window and graphics surface tear down first
     runner: Runner<A>,
@@ -63,105 +220,24 @@ pub struct Session<A: Application> {
     active: bool,
 }
 
+#[cfg(not(target_os = "ios"))]
 impl<A: Application> Session<A> {
     /// creates a session, opens the window, and runs `init` to construct the app and its context
     pub fn new(
         window: WindowAttributes,
         init: impl FnOnce(EventLoopProxy<A::Input>, TaskScope<A>, Arc<Window>) -> Result<(A, A::Context), GraphicsError>,
     ) -> Result<Self, RunError> {
-        struct Bootstrap<A: Application, F> {
-            pending: Option<(WindowAttributes, EventLoopProxy<A::Input>, F)>,
-            runner: Option<Runner<A>>,
-            error: Option<RunError>,
-        }
+        Self::with_builder(window, init, |_| {})
+    }
 
-        impl<A, F> ApplicationHandler<Event<A::Input>> for Bootstrap<A, F>
-        where
-            A: Application,
-            F: FnOnce(EventLoopProxy<A::Input>, TaskScope<A>, Arc<Window>) -> Result<(A, A::Context), GraphicsError>,
-        {
-            fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-                let Some((window, input, init)) = self.pending.take() else {
-                    return;
-                };
-                let setup = || -> Result<Runner<A>, RunError> {
-                    // the adapter has to exist before the window is first shown
-                    #[cfg(feature = "accesskit")]
-                    let (window, visible) = (window.clone().with_visible(false), window.visible);
-                    let window = Arc::new(event_loop.create_window(window)?);
-                    let proxy = input.inner.clone();
-                    #[cfg(feature = "accesskit")]
-                    let access = Access::new(event_loop, &window, proxy.clone());
-                    #[cfg(feature = "accesskit")]
-                    window.set_visible(visible);
-                    let size = window.inner_size();
-                    let wake = proxy.clone();
-                    let executor = LocalExecutor::new(move || {
-                        let _ = wake.send_event(Event::TasksReady);
-                    });
-                    let (app, mut context) = init(input, executor.root(), window.clone())?;
-                    let desktop = context.as_mut();
-                    let scales = desktop.scales.sanitized(SCALE_MIN, SCALE_MAX);
-                    desktop.scales = scales;
-                    apply_scales(&mut desktop.graphics, window.scale_factor() as f32, scales);
-                    let stages = Stages {
-                        build: desktop.profiler.register("build"),
-                        layout: desktop.profiler.register("layout"),
-                        paint: desktop.profiler.register("paint"),
-                    };
-                    desktop.graphics.register_profiler(&mut desktop.profiler);
-                    let mut runner = Runner {
-                        app,
-                        executor,
-                        context,
-                        stages,
-                        tree: Tree::default(),
-                        proxy,
-                        #[cfg(feature = "accesskit")]
-                        access,
-                        window,
-                        applied: scales,
-                        render_deferred: false,
-                        occluded: false,
-                        inputs: Vec::new(),
-                        cursor: None,
-                        ime: None,
-                        modifiers: Modifiers::NONE,
-                        started_at: Instant::now(),
-                        error: None,
-                    };
-                    runner.resize(size)?;
-                    Ok(runner)
-                };
-                match setup() {
-                    Ok(runner) => self.runner = Some(runner),
-                    Err(error) => {
-                        self.error = Some(error);
-                        event_loop.exit();
-                    }
-                }
-            }
-
-            fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event<A::Input>) {
-                if let Some(runner) = &mut self.runner {
-                    runner.user_event(event_loop, event);
-                }
-            }
-
-            fn window_event(&mut self, event_loop: &ActiveEventLoop, window_id: WindowId, event: WindowEvent) {
-                if let Some(runner) = &mut self.runner {
-                    runner.window_event(event_loop, window_id, event);
-                }
-            }
-
-            fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-                if let Some(runner) = &mut self.runner {
-                    runner.about_to_wait(event_loop);
-                }
-            }
-        }
-
-        let mut event_loop = EventLoop::<Event<A::Input>>::with_user_event().build()?;
+    fn with_builder(
+        window: WindowAttributes,
+        init: impl FnOnce(EventLoopProxy<A::Input>, TaskScope<A>, Arc<Window>) -> Result<(A, A::Context), GraphicsError>,
+        configure: impl FnOnce(&mut EventLoopBuilder<Event<A::Input>>),
+    ) -> Result<Self, RunError> {
+        let mut builder = EventLoop::<Event<A::Input>>::with_user_event();
+        configure(&mut builder);
+        let mut event_loop = builder.build()?;
         let input = EventLoopProxy {
             inner: event_loop.create_proxy(),
         };
@@ -171,6 +247,16 @@ impl<A: Application> Session<A> {
             error: None,
         };
         let status = event_loop.pump_app_events(Some(Duration::ZERO), &mut bootstrap);
+        // android delivers the first resume once the native window exists, which is after the first pump, so wait
+        // for it for as long as the app is alive, like the platform does for any activity
+        #[cfg(target_os = "android")]
+        let status = {
+            let mut status = status;
+            while bootstrap.runner.is_none() && bootstrap.error.is_none() && matches!(status, PumpStatus::Continue) {
+                status = event_loop.pump_app_events(Some(Duration::from_millis(50)), &mut bootstrap);
+            }
+            status
+        };
         if let Some(error) = bootstrap.error.take() {
             return Err(error);
         }
@@ -214,6 +300,7 @@ struct Runner<A: Application> {
     applied: Scales,
     render_deferred: bool,
     occluded: bool,
+    suspended: bool,
     inputs: Vec<Input<f32>>,
     cursor: Option<PhysicalPosition<f64>>,
     ime: Option<ImeState>,
@@ -260,7 +347,7 @@ impl<A: Application> Runner<A> {
 
     fn resize(&mut self, size: PhysicalSize<u32>) -> Result<(), RunError> {
         self.context.as_mut().graphics.resize(size)?;
-        self.render_deferred = self.occluded || size.width == 0 || size.height == 0;
+        self.render_deferred = self.occluded || self.suspended || size.width == 0 || size.height == 0;
         if !self.render_deferred {
             self.tree.request_frame();
             self.window.request_redraw();
@@ -358,7 +445,7 @@ impl<A: Application> Runner<A> {
 
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
         let size = self.window.inner_size();
-        let can_render = !self.occluded && size.width > 0 && size.height > 0;
+        let can_render = !self.occluded && !self.suspended && size.width > 0 && size.height > 0;
         if !can_render && !self.context.as_mut().quit {
             self.render_deferred = true;
             return;
@@ -450,9 +537,31 @@ impl<A: Application> Runner<A> {
 }
 
 impl<A: Application> ApplicationHandler<Event<A::Input>> for Runner<A> {
-    fn resumed(&mut self, _: &ActiveEventLoop) {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if !self.suspended {
+            return;
+        }
+        self.suspended = false;
         // a new window knows nothing of what the input method was told
         self.ime = None;
+        let scale = self.scale();
+        let graphics = &mut self.context.as_mut().graphics;
+        graphics.set_scale(scale);
+        let result = graphics.resume();
+        match result
+            .map_err(RunError::from)
+            .and_then(|()| self.resize(self.window.inner_size()))
+        {
+            Ok(()) => {}
+            Err(error) => self.fail(event_loop, error),
+        }
+    }
+
+    fn suspended(&mut self, _: &ActiveEventLoop) {
+        self.suspended = true;
+        self.render_deferred = true;
+        self.cancel_inputs();
+        self.context.as_mut().graphics.suspend();
     }
 
     fn user_event(&mut self, _: &ActiveEventLoop, event: Event<A::Input>) {

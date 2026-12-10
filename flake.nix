@@ -15,21 +15,33 @@
       forAllSystems = nixpkgs.lib.genAttrs systems;
     in {
       devShells = forAllSystems (system:
-        let pkgs = nixpkgs.legacyPackages.${system};
-        in {
-          default = pkgs.mkShell ({
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          crossTargets = [
+            "aarch64-linux-android"
+            "aarch64-apple-ios"
+            "aarch64-apple-darwin"
+            "x86_64-pc-windows-gnu"
+            "x86_64-pc-windows-msvc"
+          ];
+          hostToolchain = fenix.packages.${system}.combine [
+            (fenix.packages.${system}.complete.withComponents [
+              "cargo"
+              "clippy"
+              "rust-src"
+              "rustc"
+              "rustfmt"
+            ])
+            # the browser build, see web/build.sh
+            fenix.packages.${system}.targets.wasm32-unknown-unknown.latest.rust-std
+          ];
+          crossToolchain = fenix.packages.${system}.combine (
+            [ hostToolchain ]
+            ++ map (target: fenix.packages.${system}.targets.${target}.latest.rust-std) crossTargets
+          );
+          shell = toolchain: pkgs.mkShell ({
             packages = [
-              (fenix.packages.${system}.combine [
-                (fenix.packages.${system}.complete.withComponents [
-                  "cargo"
-                  "clippy"
-                  "rust-src"
-                  "rustc"
-                  "rustfmt"
-                ])
-                # the browser build, see web/build.sh
-                fenix.packages.${system}.targets.wasm32-unknown-unknown.latest.rust-std
-              ])
+              toolchain
               # the cli must match the wasm-bindgen crate version in Cargo.lock
               pkgs.wasm-bindgen-cli
               pkgs.binaryen
@@ -53,6 +65,9 @@
               vulkan-loader
             ]);
           });
+        in {
+          default = shell hostToolchain;
+          cross = shell crossToolchain;
         });
     };
 }

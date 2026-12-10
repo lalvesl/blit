@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use blit::{LogicalRect, Paint};
+use blit::{LogicalRect, Paint, Sides};
 use blit_gui::{scale::Scales, text::TextSystem};
 use blit_profile::FrameProfiler;
 use winit::window::Window;
@@ -19,14 +19,33 @@ pub struct DesktopContext<G> {
     pub scales: Scales,
     /// keyboard bindings that change the zoom
     pub zoom_controls: ZoomControls,
+    /// logical insets of the window covered by notches, rounded corners and system bars
+    /// zero where the platform reports nothing, which is every platform on winit 0.30
+    /// hosts that learn the insets from the platform, such as through jni on android, write them here
+    pub safe_area: Sides<f32>,
+    /// logical height of the window covered by the on-screen keyboard, zero when hidden or unknown
+    pub keyboard_inset: f32,
     pub(crate) clipboard: Option<Clipboard>,
     pub(crate) paste_requested: bool,
     pub(crate) pending_paste: Option<String>,
 }
 
 impl<G: GraphicsBackend> DesktopContext<G> {
+    /// shows or hides the on-screen keyboard on android and ios
+    ///
+    /// call with true when a text input gains focus and with false when it loses it
+    /// winit maps it to `set_ime_allowed`, which raises the keyboard on mobile and enables ime on desktop
+    pub fn set_soft_keyboard(&self, visible: bool) {
+        self.window.set_ime_allowed(visible);
+    }
+
     pub fn new(window: Arc<Window>, graphics: G) -> Self {
         let clipboard = Clipboard::new(window.clone());
+        #[cfg(target_os = "linux")]
+        if clipboard.is_none() {
+            static WARNED: std::sync::Once = std::sync::Once::new();
+            WARNED.call_once(|| eprintln!("blit-desktop: clipboard is unavailable, only wayland sessions have one"));
+        }
         Self {
             profiler: FrameProfiler::default(),
             graphics,
@@ -34,6 +53,8 @@ impl<G: GraphicsBackend> DesktopContext<G> {
             quit: false,
             scales: Scales::IDENTITY,
             zoom_controls: ZoomControls::DEFAULT,
+            safe_area: Sides::default(),
+            keyboard_inset: 0.0,
             clipboard,
             paste_requested: false,
             pending_paste: None,
