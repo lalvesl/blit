@@ -118,6 +118,8 @@ pub struct WebContext {
     pub(crate) placements: Vec<Placement>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) videos: crate::video_dom::Videos,
+    pub(crate) accessibility: bool,
+    pub(crate) accessibility_request: Option<bool>,
 }
 
 impl WebContext {
@@ -131,6 +133,8 @@ impl WebContext {
             placements: Vec::new(),
             #[cfg(target_arch = "wasm32")]
             videos: Default::default(),
+            accessibility: false,
+            accessibility_request: None,
         }
     }
 
@@ -155,6 +159,16 @@ impl WebContext {
     /// releases it, closing the on-screen keyboard, on the first build that does not
     pub fn text_field(&mut self, field: TextField) {
         self.field = Some(field);
+    }
+
+    /// whether the dom mirror of the semantic tree is on, see [`Accessibility`](crate::Accessibility)
+    pub fn accessibility(&self) -> bool {
+        self.accessibility
+    }
+
+    /// turns the dom mirror on or off, effective from the next frame
+    pub fn set_accessibility(&mut self, enabled: bool) {
+        self.accessibility_request = Some(enabled);
     }
 }
 

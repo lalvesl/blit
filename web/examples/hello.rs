@@ -2,7 +2,7 @@
 
 #![cfg(target_arch = "wasm32")]
 
-use blit::{Container, Layout, Sides, Ui};
+use blit::{Actions, Container, Layout, Role, Semantics, Sides, Ui};
 use blit_gui::{
     Context as _,
     color::Color,
@@ -16,7 +16,7 @@ use blit_gui_widget::{
     scroll::{Scroll, ScrollState},
     text_input::{TextInput, TextInputState},
 };
-use blit_web::{EnterKey, InputMode, TextField, WebConfig, WebContext};
+use blit_web::{Accessibility, EnterKey, InputMode, TextField, WebConfig, WebContext};
 use wasm_bindgen::{JsCast, prelude::*};
 
 const BACKGROUND: Color = Color::rgb(24, 24, 30);
@@ -45,6 +45,7 @@ pub fn start() -> Result<(), JsValue> {
         canvas,
         WebConfig {
             background: BACKGROUND,
+            accessibility: Accessibility::On,
             ..WebConfig::default()
         },
         move |ui| app.build(ui),
@@ -55,8 +56,11 @@ impl App {
     fn build(&mut self, ui: Ui<'_, WebContext>) {
         let mut root = ui.layout(flex::column().gap(12.0).align(Align::Stretch)).pad(20.0);
         root.insert(Rectangle::new().background(BACKGROUND));
-        root.child()
-            .insert(Text::new("blit on the web").style(TextStyle::new().size(28.0).weight(700).color(TEXT)));
+        {
+            let mut title = root.child().ui();
+            title.semantics(Semantics::new(Role::Heading).label("blit on the web"));
+            title.insert(Text::new("blit on the web").style(TextStyle::new().size(28.0).weight(700).color(TEXT)));
+        }
         root.child().insert(
             Text::new("text is drawn by the browser, layout and input by blit")
                 .style(TextStyle::new().size(14.0).color(MUTED)),
@@ -64,6 +68,12 @@ impl App {
         {
             let mut button = root.child().layout(flex::row()).pad(Sides::xy(16.0, 10.0));
             let press = button.interact(interact::press());
+            button.semantics(
+                Semantics::new(Role::Button)
+                    .label("click me")
+                    .actions(Actions::CLICK | Actions::FOCUS)
+                    .focusable(true),
+            );
             let background = if press.active { Color::rgb(40, 90, 200) } else { ACCENT };
             button.insert(Rectangle::new().background(background).radius(BorderRadius::all(6.0)));
             button
@@ -73,9 +83,13 @@ impl App {
                 self.clicks += 1;
             }
         }
-        root.child().insert(
-            Text::new(format_args!("clicked {} times", self.clicks)).style(TextStyle::new().size(16.0).color(TEXT)),
-        );
+        {
+            let mut status = root.child().ui();
+            status.semantics(Semantics::new(Role::Label).label(format_args!("clicked {} times", self.clicks)));
+            status.insert(
+                Text::new(format_args!("clicked {} times", self.clicks)).style(TextStyle::new().size(16.0).color(TEXT)),
+            );
+        }
         field(
             &mut root,
             &mut self.name,
@@ -101,7 +115,9 @@ impl App {
             .content(|ui| {
                 let mut rows = ui.layout(flex::column().gap(6.0)).pad(12.0);
                 for index in 0..60 {
-                    rows.child().insert(
+                    let mut row = rows.child().ui();
+                    row.semantics(Semantics::new(Role::ListItem).label(format_args!("row {index}")));
+                    row.insert(
                         Text::new(format_args!("row {index}: the quick brown fox jumps over the lazy dog"))
                             .style(TextStyle::new().size(15.0).color(TEXT)),
                     );

@@ -18,6 +18,7 @@ use web_time::Instant;
 use crate::{
     context::{Pixel, WebContext},
     ime::Ime,
+    mirror::Mirror,
 };
 
 pub struct Host {
@@ -29,6 +30,7 @@ pub struct Host {
     pub window: Window,
     surface: CanvasRenderingContext2d,
     pub ime: Ime,
+    pub mirror: Mirror,
     started_at: Instant,
     background: Pixel,
     /// physical pixels per logical pixel
@@ -69,6 +71,7 @@ impl Host {
         window: Window,
         surface: CanvasRenderingContext2d,
         ime: Ime,
+        mirror: Mirror,
         background: blit_gui::color::Color,
     ) -> Self {
         let apple = window
@@ -84,6 +87,7 @@ impl Host {
             window,
             surface,
             ime,
+            mirror,
             started_at: Instant::now(),
             background: Pixel::from_rgb(background.red, background.green, background.blue),
             scale: 1.0,
@@ -204,6 +208,34 @@ impl Host {
             .build(&mut self.context, info, time, input, |ui: Ui<'_, WebContext>| app(ui));
         self.context.pending_paste = None;
         self.tree.layout(&mut self.context);
+        if let Some(enabled) = self.context.accessibility_request.take() {
+            self.set_accessibility(enabled);
+        }
+        self.update_mirror();
+    }
+
+    /// turns collection of the semantic tree and the dom mirror on or off
+    pub fn set_accessibility(&mut self, enabled: bool) {
+        self.context.accessibility = enabled;
+        self.tree.set_semantics(enabled);
+        self.mirror.set_active(enabled, &self.canvas);
+        // the tree describes itself on the next build
+        self.tree.request_frame();
+    }
+
+    /// applies the semantic diff of the layout that just ran, every layout has its own
+    fn update_mirror(&mut self) {
+        if !self.mirror.active() {
+            return;
+        }
+        if let Some(tree) = self.tree.semantics() {
+            let factor = f64::from(self.scale) / self.pixels_per_css;
+            self.mirror.update(&tree, factor);
+        }
+        // a node with a real input takes the keyboard and input method itself, the text area bridge would take the focus from it
+        if self.mirror.input_has_focus() {
+            self.context.field = None;
+        }
     }
 
     fn paste_ready(&self) -> bool {
@@ -213,6 +245,7 @@ impl Host {
     /// the desktop `redraw`
     fn redraw(&mut self) {
         self.sync_size();
+        self.mirror.place(&self.canvas);
         let time = self.started_at.elapsed();
         let timer_due = self.tree.next_timer_deadline().is_some_and(|deadline| time >= deadline);
         if self.inputs.is_empty() && !self.tree.has_pending_redraw() && !timer_due && !self.paste_ready() {
