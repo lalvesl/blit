@@ -49,6 +49,8 @@ impl<'state, T: Scalar> ScrollList<'state, T> {
         let size = viewport.map_or(ui.screen().size(), |area| area.size());
         let extent = axis.extent(size);
         let overscan = extent.repeat(VIEWPORTS);
+        // a virtualized list does not know where its end is until the rows are measured, so it takes every
+        // wheel step and never hands one to an ancestor (the edge limits of `Scroll` need exact extents)
         let motion = content_input(&mut ui, axis, (true, true));
         // the scrollbar and the rows key into scopes of their own, so no row key meets a part
         let (parts, rows) = (ui.scope(), ui.scope());

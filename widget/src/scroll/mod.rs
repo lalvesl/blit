@@ -281,16 +281,14 @@ fn update<C: Context>(
     // a wheel step keeps going to this area for a moment after it last moved, so a flick that reaches the
     // edge is not handed to the parent halfway
     let now = ui.time();
-    let latched = state.inertia.latch.is_some_and(|last| now.saturating_sub(last) < LATCH) || state.is_moving();
+    let latched = holds_wheel(state, now);
     let maximum = state.maximum_offset();
     let limits = (
         latched || state.offset > C::Scalar::ZERO,
         latched || state.offset < maximum,
     );
     let motion = content_input(ui, axis, limits);
-    if motion.delta != Point::ZERO || motion.active {
-        state.inertia.latch = Some(now);
-    }
+    let before = state.offset;
     if motion.active || motion.deactivated || motion.delta != Point::ZERO {
         state.request = Request::default();
     }
@@ -317,6 +315,10 @@ fn update<C: Context>(
             motion,
         );
         move_by(state, delta);
+    }
+    // only real movement latches, so wheel steps spun against an edge go on to the parent after the window
+    if state.offset != before {
+        state.inertia.latch = Some(now);
     }
     (thumb_active, viewport_known)
 }
@@ -580,6 +582,12 @@ fn semantics(role: Role, axis: Axis, before: bool, after: bool, value: Option<Nu
     }
 }
 
+/// whether `state` still takes wheel steps it can no longer act on: it moved within [`LATCH`] or is moving on
+/// its own (inertia, a requested scroll)
+fn holds_wheel<T: Scalar>(state: &ScrollState<T>, now: Duration) -> bool {
+    state.inertia.latch.is_some_and(|last| now.saturating_sub(last) < LATCH) || state.is_moving()
+}
+
 fn move_by<T: Scalar>(state: &mut ScrollState<T>, amount: f32) {
     let maximum = state.maximum_offset();
     let whole = state.inertia.pixel_delta(amount);
@@ -813,5 +821,131 @@ mod tests {
         step(&mut state, Animation::default(), 2000);
         assert_eq!(state.offset, 300.0);
         assert!(!tree.has_pending_redraw());
+    }
+
+    // an inner and an outer area, the wheel over the inner one
+    struct Nest {
+        tree: Tree<TestContext>,
+        outer: ScrollState<f32>,
+        inner: ScrollState<f32>,
+        inner_height: f32,
+    }
+
+    impl Nest {
+        fn new(inner_height: f32) -> Self {
+            Self {
+                tree: Tree::default(),
+                outer: ScrollState::new(),
+                inner: ScrollState::new(),
+                inner_height,
+            }
+        }
+
+        fn frame(&mut self, input: Input<f32>, millis: u64) {
+            let (outer, inner, height) = (&mut self.outer, &mut self.inner, self.inner_height);
+            self.tree.build(
+                &mut TestContext,
+                FrameInfo::new(Size::uniform(200.0)),
+                Duration::from_millis(millis),
+                input,
+                |ui: Ui<'_, TestContext>| {
+                    Scroll::new(outer)
+                        .begin(ui)
+                        .content(|ui| {
+                            let mut column = ui.layout(crate::layout::flex::column());
+                            let mut slot = column.child().ui();
+                            slot.constrain(Constraints::tight(Size::new(200.0, 100.0)));
+                            Scroll::new(inner)
+                                .begin(slot)
+                                .content(|mut ui| {
+                                    ui.measure(move |_, bounds| bounds.constrain(Size::new(200.0, height)))
+                                })
+                                .scrollbar(|_| {}, |_, _| {});
+                            column
+                                .child()
+                                .ui()
+                                .measure(|_, bounds| bounds.constrain(Size::new(200.0, 1000.0)));
+                        })
+                        .scrollbar(|_| {}, |_, _| {});
+                },
+            );
+            self.tree.layout(&mut TestContext);
+        }
+
+        fn settle(&mut self, millis: u64) {
+            for _ in 0..3 {
+                self.frame(Input::None, millis);
+            }
+        }
+
+        /// one wheel step down over the inner area, returns the offsets (outer, inner)
+        fn wheel(&mut self, millis: u64) -> (f32, f32) {
+            let input = Input::Scroll {
+                position: Point::new(10.0, 10.0),
+                delta: Point::new(0.0, 20.0),
+                continuous: false,
+                phase: blit::input::ScrollPhase::Moved,
+                modifiers: blit::input::Modifiers::NONE,
+            };
+            self.frame(input, millis);
+            (self.outer.offset, self.inner.offset)
+        }
+    }
+
+    #[test]
+    fn the_wheel_goes_to_the_inner_area_until_it_cannot_move() {
+        let mut nest = Nest::new(600.0);
+        nest.settle(0);
+        let (outer, inner) = nest.wheel(10);
+        assert_eq!(outer, 0.0);
+        assert!(inner > 0.0);
+        // at its end, after the latch window, a new step goes to the parent
+        nest.inner.jump_to(500.0);
+        nest.settle(20);
+        nest.settle(400);
+        let (outer, inner) = nest.wheel(420);
+        assert!(outer > 0.0, "chained to the parent");
+        assert_eq!(inner, 500.0);
+    }
+
+    #[test]
+    fn the_latch_window_keeps_a_flick_in_the_inner_area() {
+        let mut nest = Nest::new(600.0);
+        nest.settle(0);
+        nest.inner.jump_to(490.0);
+        nest.settle(5);
+        nest.wheel(10);
+        assert_eq!(nest.inner.offset, 500.0, "reached its end");
+        // the next steps within 250 ms stay with it even though it cannot move
+        let (outer, _) = nest.wheel(100);
+        assert_eq!(outer, 0.0);
+        let (outer, _) = nest.wheel(200);
+        assert_eq!(outer, 0.0);
+        // spinning against the edge does not keep it latched: no movement, no latch
+        nest.settle(700);
+        let (outer, _) = nest.wheel(720);
+        assert!(outer > 0.0);
+    }
+
+    #[test]
+    fn an_area_without_overflow_never_takes_the_wheel() {
+        let mut nest = Nest::new(50.0);
+        nest.settle(0);
+        let (outer, inner) = nest.wheel(10);
+        assert_eq!(inner, 0.0);
+        assert!(outer > 0.0);
+    }
+
+    #[test]
+    fn inertia_and_the_latch_window_hold_the_wheel() {
+        let mut state = ScrollState::<f32>::new();
+        let at = |millis| Duration::from_millis(millis);
+        assert!(!holds_wheel(&state, at(1000)));
+        state.inertia.velocity = 100.0;
+        assert!(holds_wheel(&state, at(1000)), "inertia keeps it");
+        state.inertia.velocity = 0.0;
+        state.inertia.latch = Some(at(900));
+        assert!(holds_wheel(&state, at(1100)), "inside the window");
+        assert!(!holds_wheel(&state, at(1200)), "after the window");
     }
 }
