@@ -19,13 +19,20 @@
         in {
           default = pkgs.mkShell ({
             packages = [
-              (fenix.packages.${system}.complete.withComponents [
-                "cargo"
-                "clippy"
-                "rust-src"
-                "rustc"
-                "rustfmt"
+              (fenix.packages.${system}.combine [
+                (fenix.packages.${system}.complete.withComponents [
+                  "cargo"
+                  "clippy"
+                  "rust-src"
+                  "rustc"
+                  "rustfmt"
+                ])
+                # the browser build, see web/build.sh
+                fenix.packages.${system}.targets.wasm32-unknown-unknown.latest.rust-std
               ])
+              # the cli must match the wasm-bindgen crate version in Cargo.lock
+              pkgs.wasm-bindgen-cli
+              pkgs.binaryen
               pkgs.mononoki
               fenix.packages.${system}.rust-analyzer
             ] ++ pkgs.lib.optionals pkgs.stdenv.isLinux [

@@ -26,6 +26,13 @@ desktop + GPU:
 nix develop --command cargo run -p blit-demo --no-default-features --features wgpu --release --example desktop-demo
 ```
 
+browser (builds `web/dist`, serve it with any static server):
+
+```sh
+nix develop --command web/build.sh
+cd web/dist && python3 -m http.server 8791 --bind 127.0.0.1
+```
+
 ## example
 
 each frame, blit:
@@ -102,6 +109,7 @@ cargo add blit-desktop --features cpu
 - `blit-widget`: layouts, widgets and interactions
 - `blit-tui`: runs blit in a terminal
 - `blit-desktop`: runs blit in a native window (macos + wayland)
+- `blit-web`: runs blit in a browser canvas
 
 for custom backends:
 
