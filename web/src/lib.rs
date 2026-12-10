@@ -98,7 +98,13 @@ pub struct FontSource {
     pub data: Vec<u8>,
     /// a url the browser fetches, decodes and caches itself (woff2 works), used instead of `data` when set
     pub url: Option<String>,
-    /// draw nothing in this family until it has loaded, for icon fonts whose codepoints the fallback font shows as boxes
+    /// draw nothing in this family until it has loaded, or until loading has failed, for icon fonts whose
+    /// codepoints the fallback font shows as boxes
+    ///
+    /// each character of a plain text run in the family is replaced by an em space, so the advance is kept and
+    /// nothing is drawn. it does not apply to rich text spans, only to fonts with an index below 64, and it
+    /// assumes the characters are in the basic multilingual plane (private use `U+E000..U+F8FF`, 3 bytes in
+    /// UTF-8 like the em space). characters outside it are not supported
     pub hide_until_loaded: bool,
     /// a `font-weight` descriptor, such as `400` or `100 900` for a variable font
     pub weight: String,
@@ -119,7 +125,9 @@ impl FontSource {
 
     /// a font the browser fetches from `url`, text uses the fallback font until it arrives
     ///
-    /// a failed fetch keeps the fallback. pair it with a `<link rel="preload" as="font" crossorigin>` to start the
+    /// a failed fetch is logged to the console once and counts as loaded: text keeps the fallback font and a
+    /// [`hide_until_loaded`](FontSource::hide_until_loaded) family is drawn with whatever the browser has for it.
+    /// pair it with a `<link rel="preload" as="font" crossorigin>` to start the
     /// download before the wasm runs
     pub fn url(family: impl Into<String>, url: impl Into<String>) -> Self {
         Self {

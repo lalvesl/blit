@@ -106,15 +106,31 @@ fn register(font: FontSource, index: usize, host: &Shared, epoch: &Epoch) -> Res
     }
     let document = host.borrow().window.document().ok_or("no document")?;
     document.fonts().add(&face)?;
-    let (shared, epoch) = (host.clone(), epoch.clone());
-    let loaded = Closure::once(move |_: JsValue| {
-        epoch.reveal(index);
-        epoch.advance();
-        shared.borrow_mut().request_frame();
-        request(&shared);
-    });
-    // a font that fails to load keeps the fallback, which is already drawn
-    let _ = face.load()?.then(&loaded);
+    let reveal = {
+        let (shared, epoch) = (host.clone(), epoch.clone());
+        move || {
+            epoch.reveal(index);
+            epoch.advance();
+            shared.borrow_mut().request_frame();
+            request(&shared);
+        }
+    };
+    let reveal = Rc::new(reveal);
+    let loaded = {
+        let reveal = reveal.clone();
+        Closure::once(move |_: JsValue| reveal())
+    };
+    // a font that fails to load is revealed all the same, drawn with whatever the browser has for it,
+    // and the rejection is handled so it is not reported as unhandled
+    let failed = {
+        let (family, url) = (font.family.clone(), font.url.clone().unwrap_or_default());
+        Closure::once(move |_: JsValue| {
+            web_sys::console::warn_1(&format!("blit-web: the font `{family}` did not load from `{url}`").into());
+            reveal()
+        })
+    };
+    let _ = face.load()?.then2(&loaded, &failed);
     loaded.forget();
+    failed.forget();
     Ok(())
 }
