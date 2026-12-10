@@ -575,7 +575,8 @@ impl<T: Scalar> InteractionState<T> {
                             | input::Key::Character(' ')
                     );
             }
-            Input::None | Input::Text(_) | Input::Composition { .. } | Input::Action { .. } | Input::Preferences(_) => {}
+            Input::None | Input::Text(_) | Input::Composition { .. } | Input::Action { .. } | Input::Preferences(_) => {
+            }
         }
         let hover = self
             .mouse_position
@@ -765,11 +766,16 @@ pub fn resolve<C: Context>(tree: &mut Tree<C>) {
     if !tree.interaction.kinds.slots.is_empty() {
         let count = tree.nodes.len();
         let placements = &tree.placements[..count];
+        let inert = &tree.inert;
         let mut collect = {
             #[inline(always)]
             |index: usize, stored: &StoredNode, area: Rect<C::Scalar>| {
                 let id = stored.id;
-                if !stored.interactive {
+                if !stored.interactive
+                    || inert
+                        .iter()
+                        .any(|&root| root as usize <= index && index as u32 <= nodes[root as usize].subtree_end)
+                {
                     return;
                 }
                 let hit = stored

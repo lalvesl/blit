@@ -126,6 +126,16 @@ impl<'ui, C: Context> Ui<'ui, C> {
         self
     }
 
+    /// makes this node and everything below it inert for this build: not hit by the pointer, not a
+    /// focus stop and absent from the semantics. call it before building the children
+    ///
+    /// for content that is still painted but gone as far as input goes, such as a popover fading out
+    #[inline]
+    pub fn inert(&mut self) -> &mut Self {
+        self.tree.inert.push(self.node.index() as u32);
+        self
+    }
+
     /// expands this node's hit test area outward on each side
     #[inline]
     pub fn hit(&mut self, hit: Sides<C::Scalar>) -> &mut Self {
@@ -168,6 +178,10 @@ impl<'ui, C: Context> Ui<'ui, C> {
     /// attach to the nearest described ancestor
     #[inline]
     pub fn semantics(&mut self, semantics: Semantics<'_>) {
+        if self.tree.is_inert(self.node) {
+            self.tree.navigation.stop(self.node, self.id, false);
+            return;
+        }
         let focusable = semantics.focusable && !semantics.state.contains(SemanticState::DISABLED);
         self.tree.navigation.stop(self.node, self.id, focusable);
         if self.tree.semantics.enabled() {

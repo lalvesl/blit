@@ -61,6 +61,8 @@ struct Trap {
     id: Id,
     // what held focus when the scope appeared
     restore: Option<Id>,
+    // what held focus inside the scope when it was last resolved
+    held: Option<Id>,
 }
 
 /// focus order of the latest build, and what persists between builds
@@ -165,15 +167,19 @@ impl Navigation {
         let mut request = focused;
         // a scope that closed hands focus back unless focus went somewhere that still exists
         let mut restore = None;
+        // focus was inside a scope that closed, whether or not that node is still built (a fading popover)
+        let mut left_held = false;
         let present = |scopes: &[Span<FocusScope>], id| scopes.iter().any(|scope| scope.id == id);
         for index in (0..self.traps.len()).rev() {
             if !present(&self.scopes, self.traps[index].id) {
-                restore = self.traps.remove(index).restore;
+                let trap = self.traps.remove(index);
+                left_held |= trap.held.is_some() && trap.held == focused;
+                restore = trap.restore;
             }
         }
         if let Some(restore) = restore
             && !cleared
-            && focused.is_none_or(|focused| node_of(focused).is_none())
+            && (left_held || focused.is_none_or(|focused| node_of(focused).is_none()))
         {
             request = Some(restore);
         }
@@ -184,6 +190,7 @@ impl Navigation {
             self.traps.push(Trap {
                 id: scope.id,
                 restore: request,
+                held: None,
             });
             let inside = request
                 .and_then(&node_of)
@@ -193,6 +200,12 @@ impl Navigation {
                 // a trap with nothing to focus leaves nothing focused rather than something behind it
                 request = first.map(|stop| stop.id);
             }
+        }
+        for trap in &mut self.traps {
+            trap.held =
+                self.scopes.iter().find(|scope| scope.id == trap.id).and_then(|scope| {
+                    request.filter(|&id| node_of(id).is_some_and(|node| scope.contains(node as u32)))
+                });
         }
         self.active = self
             .traps

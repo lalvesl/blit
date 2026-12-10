@@ -295,6 +295,8 @@ pub struct Tree<C: Context> {
     node_motions: Vec<NodeMotion>,
     /// nodes in paint order, empty when tree order
     paint_order: Vec<NodeId>,
+    /// roots of the subtrees marked [`Ui::inert`] in this build
+    inert: Vec<u32>,
 
     //
     // retained state
@@ -343,6 +345,7 @@ impl<C: Context> Default for Tree<C> {
         Self {
             nodes: Vec::new(),
             old_nodes: Vec::new(),
+            inert: Vec::new(),
             marks: Vec::new(),
             old_marks: Vec::new(),
             sites: Vec::new(),
@@ -387,6 +390,23 @@ impl<C: Context> Default for Tree<C> {
 }
 
 impl<C: Context> Tree<C> {
+    /// whether `node` or one of its ancestors was marked [`Ui::inert`] in this build
+    pub(crate) fn is_inert(&self, node: NodeId) -> bool {
+        if self.inert.is_empty() {
+            return false;
+        }
+        let mut at = node;
+        loop {
+            if self.inert.contains(&(at.index() as u32)) {
+                return true;
+            }
+            if at.index() == 0 {
+                return false;
+            }
+            at = self.nodes[at.index()].parent;
+        }
+    }
+
     /// what the focused text input asked for in the last build
     ///
     /// hosts enable their input method and place its candidate window from this, and disable it on `None`
@@ -446,6 +466,7 @@ impl<C: Context> Tree<C> {
             kind.default_item = BumpId::NONE;
         }
         self.paint_order.clear();
+        self.inert.clear();
         if let Input::Preferences(preferences) = &input {
             self.preferences = *preferences;
         }

@@ -450,3 +450,28 @@ fn a_later_description_can_remove_a_stop_and_semantics_collection_changes_nothin
         );
     }
 }
+
+#[test]
+fn an_inert_subtree_is_not_a_tab_stop_and_has_no_semantics() {
+    let (mut tree, mut context) = tree(Size::uniform(100.0));
+    tree.set_semantics(true);
+    let build = |ui: Ui<'_>| {
+        let mut focus = None;
+        let mut stack = ui.layout(Column);
+        stop(&mut stack, 1, STOP, &mut focus);
+        {
+            let mut ui = stack.child().key(Scope::ROOT, 2u32).item(0.0).ui();
+            ui.inert();
+            let mut inner = ui.layout(Column);
+            stop(&mut inner, 5, STOP, &mut focus);
+        }
+        stop(&mut stack, 3, STOP, &mut focus);
+        focused_key(focus)
+    };
+    render(&mut tree, &mut context, build);
+    let mut tab = || send(&mut tree, &mut context, keyboard(Key::Tab, false), build);
+    assert_eq!([tab(), tab(), tab()], [Some(1), Some(3), Some(1)]);
+    let tree = tree.semantics().expect("semantics collected");
+    let buttons = tree.nodes().filter(|node| node.role() == Role::Button).count();
+    assert_eq!(buttons, 2, "the inert button is not described");
+}
