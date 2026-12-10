@@ -122,3 +122,63 @@ fn single_line_scroll_clamps_to_text() {
     state.set_value("ab");
     assert_eq!(next(&mut state, Input::None), 0);
 }
+
+#[test]
+fn text_inputs_describe_themselves_and_take_text_from_assistive_technology() {
+    use blit::{Action, Actions, Id, Role, SemanticState, Value};
+
+    let mut context = TuiContext::new(TuiRenderer::new(RendererConfig::new().columns(20).rows(1)));
+    let mut tree = Tree::default();
+    tree.set_semantics(true);
+    let mut state = TextInputState::default();
+    state.set_value("abc");
+    let mut next = |state: &mut TextInputState, input| {
+        tree.build(
+            &mut context,
+            FrameInfo::new(Size::new(20, 1)),
+            Duration::ZERO,
+            input,
+            |ui: Ui<'_>| {
+                TextInput::new(state).label("name").build(ui);
+            },
+        );
+        tree.layout(&mut context);
+        tree.semantics().map(|tree| {
+            let root = tree.root();
+            let value = match root.value() {
+                Some(Value::Text(text)) => Some(text.to_string()),
+                _ => None,
+            };
+            (
+                root.role(),
+                root.label().map(str::to_owned),
+                value,
+                root.actions(),
+                root.focusable(),
+                root.state(),
+            )
+        })
+    };
+    let (role, label, value, actions, focusable, state_flags) = next(&mut state, Input::None).unwrap();
+    assert_eq!(
+        (role, label.as_deref(), value.as_deref()),
+        (Role::TextInput, Some("name"), Some("abc"))
+    );
+    assert_eq!(actions, Actions::FOCUS | Actions::SET_VALUE);
+    assert!(focusable);
+    assert_eq!(state_flags, SemanticState::NONE);
+    let set = Input::Action {
+        node: Id::ROOT,
+        action: Action::SetText("hello".into()),
+    };
+    let (_, _, value, ..) = next(&mut state, set).unwrap();
+    assert_eq!((state.value(), value.as_deref()), ("hello", Some("hello")));
+    assert_eq!((state.cursor, state.anchor), (5, 5));
+    // the action focuses the input without editing it
+    let focus = Input::Action {
+        node: Id::ROOT,
+        action: Action::Focus,
+    };
+    next(&mut state, focus);
+    assert_eq!(state.value(), "hello");
+}

@@ -116,6 +116,7 @@ pub use self::{
     node::NodeId,
     paint::PaintCx,
     scratch::{Scratch, ScratchBuffer, ScratchStr, StrSource},
+    semantics::{Action, Actions, Number, Role, SemanticNode, SemanticState, SemanticTree, Semantics, Toggled, Value},
     timer::Timer,
     ui::{Child, Container, NodeRef, Ui},
 };
@@ -131,6 +132,7 @@ mod math;
 mod node;
 mod paint;
 mod scratch;
+mod semantics;
 mod timer;
 mod ui;
 
@@ -159,6 +161,7 @@ use self::{
         bump::{Bump, Offset},
     },
     node::*,
+    semantics::SemanticsState,
     timer::TimerState,
 };
 
@@ -276,6 +279,7 @@ pub struct Tree<C: Context> {
     slots: Slots,
     interaction: InteractionState<C::Scalar>,
     animations: Vec<AnimationState>,
+    semantics: SemanticsState<C::Scalar>,
     // the scopes made by call sites, sorted by call
     scopes: Vec<CallScope>,
     motions: Vec<MotionState<C::Scalar>>,
@@ -330,6 +334,7 @@ impl<C: Context> Default for Tree<C> {
             slots: Slots::default(),
             interaction: InteractionState::default(),
             animations: Vec::new(),
+            semantics: SemanticsState::default(),
             scopes: Vec::new(),
             motions: Vec::new(),
             timers: Vec::new(),
@@ -417,6 +422,9 @@ impl<C: Context> Tree<C> {
         }
 
         let root = self.push_node(None, Id::ROOT, Mark::Named);
+        if self.semantics.enabled() {
+            self.semantics.begin();
+        }
         let mut scratch = core::mem::take(&mut self.scratch);
         let old = self.slots.old(Id::ROOT).map_or(Slots::NONE, |node| node as u32);
         let output = build(Ui::new(self, context, &scratch, root, old));
@@ -475,6 +483,13 @@ impl<C: Context> Tree<C> {
         paint::resolve_clips(self);
         // interactions bind against this build
         interact::resolve(self);
+        self.semantics.resolve(
+            &self.nodes,
+            &self.placements,
+            &self.resolved_clips,
+            &self.interaction.clips,
+            self.screen,
+        );
         self.animations.retain(|animation| animation.seen);
         self.motions.retain(|state| state.seen);
         self.timers.retain(|timer| timer.seen);
@@ -524,6 +539,20 @@ impl<C: Context> Tree<C> {
     pub fn area(&self, id: Id) -> Option<Rect<C::Scalar>> {
         let node = self.slots.node(id)?;
         self.placements.get(node.index()).copied()
+    }
+
+    /// turns semantic collection on or off, off by default
+    ///
+    /// a frame built while it is off describes nothing and costs nothing, see [`Ui::semantics`]
+    pub fn set_semantics(&mut self, enabled: bool) {
+        self.semantics.set_enabled(enabled);
+    }
+
+    /// the described nodes of the latest frame and what changed since the frame before
+    ///
+    /// none while collection is off or before the first frame built with it on. valid after [`Self::layout`]
+    pub fn semantics(&self) -> Option<SemanticTree<'_, C::Scalar>> {
+        self.semantics.tree(self.interaction.focused)
     }
 
     /// the id keyed `key` in `scope`, if anything holds it
