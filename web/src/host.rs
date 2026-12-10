@@ -270,6 +270,9 @@ impl Host {
     /// the desktop `redraw`
     fn redraw(&mut self) {
         self.sync_size();
+        if self.context.poll_images() > 0 {
+            self.tree.request_frame();
+        }
         self.mirror.place(&self.canvas);
         let time = self.started_at.elapsed();
         let timer_due = self.tree.next_timer_deadline().is_some_and(|deadline| time >= deadline);

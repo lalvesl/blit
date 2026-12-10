@@ -62,6 +62,15 @@ pub fn run(
         config.background,
     )));
     host.borrow_mut().shared = Rc::downgrade(&host);
+    let weak = Rc::downgrade(&host);
+    host.borrow().context.images.set_waker(move || {
+        if let Some(host) = weak.upgrade() {
+            if let Ok(mut guard) = host.try_borrow_mut() {
+                guard.request_frame();
+            }
+            request(&host);
+        }
+    });
     for font in config.fonts {
         register(font, &host, &epoch)?;
     }

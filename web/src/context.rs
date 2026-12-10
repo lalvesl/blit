@@ -28,6 +28,8 @@ pub struct WebContext {
     pub(crate) placements: Vec<Placement>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) videos: crate::video_dom::Videos,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) images: crate::image::WebImageLoader,
     pub(crate) accessibility: bool,
     pub(crate) accessibility_request: Option<bool>,
 }
@@ -43,6 +45,8 @@ impl WebContext {
             placements: Vec::new(),
             #[cfg(target_arch = "wasm32")]
             videos: Default::default(),
+            #[cfg(target_arch = "wasm32")]
+            images: Default::default(),
             accessibility: false,
             accessibility_request: None,
         }
@@ -61,6 +65,26 @@ impl WebContext {
     pub(crate) fn pop_clip(&mut self) {
         self.clips.pop();
         self.renderer.pop_clip();
+    }
+
+    /// starts decoding an image with the browser, the ticket resolves from a later frame
+    ///
+    /// the browser decodes png, jpeg, gif, webp and the like, and a url is fetched, so it must allow the request
+    #[cfg(target_arch = "wasm32")]
+    pub fn load_image(
+        &mut self,
+        source: blit_gui::loader::ImageSource,
+        hint: blit_gui::loader::SizeHint,
+    ) -> blit_gui::loader::ImageTicket {
+        use blit_gui::loader::ImageLoader as _;
+        self.images.load(source, hint)
+    }
+
+    /// resolves the tickets of finished decodes and returns how many, a frame follows when there were some
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn poll_images(&mut self) -> usize {
+        use blit_gui::loader::ImageLoader as _;
+        self.images.poll(&mut self.renderer)
     }
 
     /// whether the dom mirror of the semantic tree is on, see [`Accessibility`](crate::Accessibility)
