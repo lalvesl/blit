@@ -83,11 +83,11 @@ fn modifiers(host: &Host, event: &MouseEvent) -> Modifiers {
 }
 
 pub fn attach(host: &Shared) {
-    let (canvas, window, document, textarea) = {
+    let (canvas, window, document, fields) = {
         let host = host.borrow();
         let window = host.window.clone();
         let document = window.document().expect("a window has a document");
-        (host.canvas.clone(), window, document, host.ime.element.clone())
+        (host.canvas.clone(), window, document, host.ime.elements())
     };
     resize(host);
     scale(host);
@@ -98,7 +98,9 @@ pub fn attach(host: &Shared) {
     wheel(host, &canvas);
     keyboard(host, &window);
     mirror::attach(host);
-    text(host, &textarea);
+    for field in &fields {
+        text(host, field);
+    }
     listen::<web_sys::ClipboardEvent>(&document, "paste", host, |host, event| {
         if let Some(data) = event.clipboard_data()
             && let Ok(text) = data.get_data("text")
@@ -341,7 +343,7 @@ fn keyboard(host: &Shared, window: &web_sys::Window) {
 }
 
 /// text, composition and soft keyboard edits arrive at the hidden text area
-fn text(host: &Shared, textarea: &web_sys::HtmlTextAreaElement) {
+fn text(host: &Shared, textarea: &web_sys::HtmlElement) {
     listen::<web_sys::InputEvent>(textarea, "beforeinput", host, |host, event| {
         if event.is_composing() {
             return;
@@ -378,11 +380,22 @@ fn text(host: &Shared, textarea: &web_sys::HtmlTextAreaElement) {
         }
         host.key_handled = false;
     });
+    listen::<web_sys::CompositionEvent>(textarea, "compositionstart", host, |host, _| host.ime.composing = true);
+    listen::<web_sys::CompositionEvent>(textarea, "compositionupdate", host, |host, event| {
+        host.push_input(Input::Composition {
+            text: event.data().unwrap_or_default(),
+            cursor: None,
+        });
+    });
     listen::<web_sys::CompositionEvent>(textarea, "compositionend", host, |host, event| {
+        host.ime.composing = false;
+        host.push_input(Input::Composition {
+            text: String::new(),
+            cursor: None,
+        });
         if let Some(data) = event.data() {
             host.push_text(&data);
         }
-        host.ime.element.set_value("");
     });
     listen::<Event>(textarea, "blur", host, |host, _| host.ime.active = false);
 }

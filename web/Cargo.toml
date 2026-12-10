@@ -36,6 +36,7 @@ web-sys = { version = "0.3", features = [
     "FontFaceSet",
     "HtmlCanvasElement",
     "HtmlElement",
+    "HtmlInputElement",
     "HtmlMediaElement",
     "MediaStream",
     "HtmlTextAreaElement",

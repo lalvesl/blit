@@ -2,13 +2,12 @@
 
 #![cfg(target_arch = "wasm32")]
 
-use blit::{Actions, Container, Layout, Role, Semantics, Sides, Ui};
+use blit::{Actions, Container, Layout, Role, Semantics, Sides, Ui, input::InputMode};
 use blit_gui::{
-    Context as _,
     color::Color,
     rectangle::Rectangle,
     style::{Border, BorderRadius},
-    text::{Text, TextOptions, TextRequest, TextStyle, VerticalAlign},
+    text::{Text, TextStyle},
 };
 use blit_gui_widget::{
     interact,
@@ -16,7 +15,7 @@ use blit_gui_widget::{
     scroll::{Scroll, ScrollState},
     text_input::{TextInput, TextInputState},
 };
-use blit_web::{Accessibility, EnterKey, InputMode, TextField, WebConfig, WebContext};
+use blit_web::{Accessibility, WebConfig, WebContext};
 use wasm_bindgen::{JsCast, prelude::*};
 
 const BACKGROUND: Color = Color::rgb(24, 24, 30);
@@ -90,22 +89,8 @@ impl App {
                 Text::new(format_args!("clicked {} times", self.clicks)).style(TextStyle::new().size(16.0).color(TEXT)),
             );
         }
-        field(
-            &mut root,
-            &mut self.name,
-            "your name",
-            TextField::new(Default::default())
-                .mode(InputMode::Text)
-                .enter(EnterKey::Next),
-        );
-        field(
-            &mut root,
-            &mut self.amount,
-            "an amount",
-            TextField::new(Default::default())
-                .mode(InputMode::Decimal)
-                .enter(EnterKey::Done),
-        );
+        field(&mut root, &mut self.name, "your name", InputMode::Text);
+        field(&mut root, &mut self.amount, "an amount", InputMode::Decimal);
         let mut list = root.child().item(flex::item().grow()).layout(flex::column());
         list.insert(Rectangle::new().background(SURFACE).radius(BorderRadius::all(8.0)));
         Scroll::new(&mut self.scroll)
@@ -142,17 +127,16 @@ impl App {
     }
 }
 
-/// a single line text input that tells the browser where it is while it holds focus
+/// a single line text input, which tells the browser where it is while it holds focus
 fn field<L: Layout<WebContext, Item = flex::Item<f32>>>(
     parent: &mut Container<'_, WebContext, L>,
     state: &mut TextInputState,
     placeholder: &str,
-    hints: TextField,
+    mode: InputMode,
 ) {
     let style = TextStyle::new().size(16.0).color(TEXT);
     let padding = Sides::xy(10.0, 8.0);
     let mut ui = parent.child().item(flex::item().height(38.0)).ui();
-    let area = ui.area();
     let hovered = ui.interact(interact::press()).hovered;
     let focused = ui.focused();
     let border = if focused {
@@ -168,26 +152,13 @@ fn field<L: Layout<WebContext, Item = flex::Item<f32>>>(
             .border(Border::solid(1.0, border))
             .radius(BorderRadius::all(6.0)),
     );
-    let response = TextInput::new(state)
+    TextInput::new(state)
         .style(style)
         .padding(padding)
         .placeholder(placeholder)
+        .input_mode(mode)
         .placeholder_color(MUTED)
         .selection_background(Color::rgba(70, 130, 245, 110))
         .cursor_background(ACCENT)
         .build(ui);
-    if let (true, Some(area)) = (response.focused, area) {
-        let cx = parent.context_mut();
-        let run = cx.text().text_run(state.value(), style);
-        let options = TextOptions::new().max_lines(1).vertical_align(VerticalAlign::Center);
-        let request = TextRequest::new(run).offset(state.offset).options(options);
-        let caret = cx
-            .text()
-            .caret_rect(area.inset(padding), &request, state.cursor, state.upstream);
-        cx.text_field(TextField {
-            area,
-            caret: Some(caret),
-            ..hints
-        });
-    }
 }

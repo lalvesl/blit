@@ -232,10 +232,6 @@ impl Host {
             let factor = f64::from(self.scale) / self.pixels_per_css;
             self.mirror.update(&tree, factor);
         }
-        // a node with a real input takes the keyboard and input method itself, the text area bridge would take the focus from it
-        if self.mirror.input_has_focus() {
-            self.context.field = None;
-        }
     }
 
     fn paste_ready(&self) -> bool {
@@ -255,7 +251,6 @@ impl Host {
         let info = FrameInfo::new(Size::new(width as f32 / self.scale, height as f32 / self.scale));
         let no_input = self.inputs.is_empty().then_some(Input::None);
         self.context.renderer.reset_frame();
-        self.context.field = None;
         let inputs = std::mem::take(&mut self.inputs);
         for input in inputs.into_iter().chain(no_input) {
             self.build(info, input);
@@ -286,7 +281,13 @@ impl Host {
         self.context.renderer.render(1);
         self.present();
         let physical = f64::from(self.scale) / self.pixels_per_css;
-        self.ime.apply(self.context.field, &self.canvas, physical);
+        // a node with a real input takes the keyboard and input method itself, the field would take the focus from it
+        let request = if self.mirror.input_has_focus() {
+            None
+        } else {
+            self.tree.text_input()
+        };
+        self.ime.apply(request, &self.canvas, physical);
     }
 
     /// copies the union of the damaged rectangles into the canvas

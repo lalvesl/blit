@@ -20,9 +20,11 @@
 //! uses the system fonts. register web fonts with [`WebConfig::fonts`] or pass your own
 //! [`TextSystem`](blit_gui::text::TextSystem) with [`TextBackend::Custom`]
 //!
-//! a canvas cannot take text, input methods or open an on-screen keyboard. while a text widget is
-//! focused, report it with [`WebContext::text_field`] and a hidden `<textarea>` takes focus at the
-//! caret. input method composition is committed when it ends, there is no preedit display yet
+//! a canvas cannot take text, input methods or open an on-screen keyboard. while a text input is
+//! focused, the request it makes through `Tree::text_input` moves a hidden `<textarea>` to its caret and
+//! gives it focus, with the keyboard layout of its `InputMode` and the text and selection of the input,
+//! and a password uses an `<input type=password>` that is never given its text. input method composition
+//! reaches the input as `Input::Composition`
 //!
 //! # clipboard
 //!
@@ -37,7 +39,7 @@
 //! hidden button to enable it, or switch it with [`WebContext::set_accessibility`] from your own
 //! setting. text inputs become real `<input>` elements, a `PASSWORD` node an `<input type=password>`.
 //! with the mirror on, a focused node that has a mirror input takes the keyboard and input method
-//! itself, so [`WebContext::text_field`] is ignored for it. editing shortcuts stay with the browser,
+//! itself, so the hidden field is not used for it. editing shortcuts stay with the browser,
 //! only enter and escape reach blit as keys
 
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
@@ -48,7 +50,7 @@ mod keys;
 mod layout;
 mod video;
 
-pub use self::context::{EnterKey, InputMode, TextField, WebContext};
+pub use self::context::WebContext;
 
 #[cfg(target_arch = "wasm32")]
 mod clipboard;
