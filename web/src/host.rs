@@ -8,7 +8,7 @@ use std::{
 
 use blit::{
     FrameInfo, LogicalPoint, Size, Tree, Ui,
-    input::{Input, Modifiers},
+    input::{Input, Modifiers, ScrollPhase},
 };
 use blit_cpu::Pixel as _;
 use blit_gui::Context as _;
@@ -20,6 +20,7 @@ use crate::{
     context::{Pixel, WebContext},
     ime::Ime,
     mirror::Mirror,
+    wheel::WheelLatch,
 };
 
 pub struct Host {
@@ -51,6 +52,8 @@ pub struct Host {
     pub apple: bool,
     frame_pending: bool,
     timer: Option<i32>,
+    /// infers where a wheel gesture begins and ends, which the dom does not say
+    pub wheel: WheelLatch,
     /// text from a paste event, kept until a widget asks for it
     pub incoming_paste: Option<String>,
     /// the keydown for the paste shortcut was seen, so the paste event needs no key of its own
@@ -110,6 +113,7 @@ impl Host {
             apple,
             frame_pending: false,
             timer: None,
+            wheel: WheelLatch::default(),
             incoming_paste: None,
             paste_key: false,
             key_handled: false,
@@ -225,7 +229,21 @@ impl Host {
         }
     }
 
+    /// ends the wheel sequence the latch closed, at the position it last scrolled
+    pub fn end_wheel(&mut self, at: Option<(f32, f32)>, modifiers: Modifiers) {
+        if let Some((x, y)) = at {
+            self.push_input(Input::Scroll {
+                position: LogicalPoint::new(x, y),
+                delta: LogicalPoint::new(0.0, 0.0),
+                modifiers,
+                continuous: true,
+                phase: ScrollPhase::Ended,
+            });
+        }
+    }
+
     pub fn cancel_inputs(&mut self) {
+        self.wheel.end();
         self.modifiers = Modifiers::NONE;
         self.inputs.push(Input::Cancel);
     }

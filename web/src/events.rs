@@ -2,7 +2,7 @@
 
 use blit::{
     LogicalPoint,
-    input::{Input, Key, KeyInput, Modifiers, MouseButton, ScrollPhase, TouchPhase},
+    input::{Input, Key, KeyInput, Modifiers, MouseButton, TouchPhase},
 };
 use wasm_bindgen::{JsCast, prelude::*};
 use web_sys::{AddEventListenerOptions, Event, EventTarget, MouseEvent};
@@ -197,6 +197,8 @@ fn pointer(host: &Shared, canvas: &web_sys::HtmlCanvasElement) {
                 phase: TouchPhase::Move,
             });
         } else {
+            let ended = host.wheel.moved((position.x, position.y));
+            host.end_wheel(ended, modifiers);
             host.push_input(Input::MouseMove { position, modifiers });
         }
     });
@@ -255,6 +257,8 @@ fn pointer(host: &Shared, canvas: &web_sys::HtmlCanvasElement) {
     });
     listen::<web_sys::PointerEvent>(canvas, "pointerleave", host, |host, event| {
         if event.pointer_type() != "touch" {
+            let ended = host.wheel.end();
+            host.end_wheel(ended, host.modifiers);
             host.inputs.push(Input::MouseLeave);
         }
     });
@@ -282,12 +286,17 @@ fn wheel(host: &Shared, canvas: &web_sys::HtmlCanvasElement) {
         };
         let modifiers = modifiers(host, &event);
         host.modifiers = modifiers;
+        // the dom sends no gesture phases, so a pause or a moved pointer is where a sequence starts
+        let step = host
+            .wheel
+            .wheel(event.time_stamp(), (position.x, position.y), continuous);
+        host.end_wheel(step.end, modifiers);
         host.push_input(Input::Scroll {
             position,
             delta,
             modifiers,
             continuous,
-            phase: ScrollPhase::Moved,
+            phase: step.phase,
         });
     });
 }

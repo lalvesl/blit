@@ -928,6 +928,35 @@ mod tests {
     }
 
     #[test]
+    fn a_new_continuous_sequence_goes_to_the_area_under_the_pointer() {
+        use blit::input::ScrollPhase::{Moved, Started};
+        let mut nest = Nest::new(600.0);
+        nest.settle(0);
+        let step = |nest: &mut Nest, y, phase, millis| {
+            let input = Input::Scroll {
+                position: Point::new(10.0, y),
+                delta: Point::new(0.0, 20.0),
+                continuous: true,
+                phase,
+                modifiers: blit::input::Modifiers::NONE,
+            };
+            nest.frame(input, millis);
+        };
+        step(&mut nest, 10.0, Started, 10);
+        step(&mut nest, 10.0, Moved, 20);
+        let inner = nest.inner.offset;
+        assert!(inner > 0.0);
+        assert_eq!(nest.outer.offset, 0.0);
+        // a sequence keeps its target wherever the pointer goes, which is why a backend must start new ones
+        step(&mut nest, 150.0, Moved, 30);
+        assert!(nest.inner.offset > inner);
+        assert_eq!(nest.outer.offset, 0.0);
+        // started over the part only the outer area covers
+        step(&mut nest, 150.0, Started, 500);
+        step(&mut nest, 150.0, Moved, 510);
+        assert!(nest.outer.offset > 0.0);
+    }
+    #[test]
     fn an_area_without_overflow_never_takes_the_wheel() {
         let mut nest = Nest::new(50.0);
         nest.settle(0);

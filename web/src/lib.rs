@@ -49,6 +49,7 @@ mod context;
 mod keys;
 mod layout;
 mod video;
+mod wheel;
 
 pub use self::context::WebContext;
 

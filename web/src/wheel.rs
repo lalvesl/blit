@@ -1,0 +1,161 @@
+//! infers wheel gestures from a stream of dom wheel events
+//!
+//! a browser reports no beginning or end of a wheel gesture, but blit routes a continuous scroll
+//! by sequence: the widget under the pointer when it starts keeps the rest of it. this latches
+//! the way browsers do, so a pause or a moving pointer starts a new sequence
+
+use blit::input::ScrollPhase;
+
+/// a wheel event after this long since the previous one starts a new sequence, in milliseconds
+const IDLE: f64 = 150.0;
+
+/// the distance the pointer may drift during one sequence, in logical pixels
+const DRIFT: f32 = 4.0;
+
+/// what to send for one wheel event
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Step {
+    /// the position of the sequence that ends before this event, if one was open
+    pub end: Option<(f32, f32)>,
+    pub phase: ScrollPhase,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct WheelLatch {
+    /// the time and position of the last event of the open sequence
+    open: Option<(f64, (f32, f32))>,
+}
+
+impl WheelLatch {
+    /// takes a wheel event at `time` milliseconds and `position`
+    ///
+    /// a line or page step is not continuous: it never joins a sequence and closes an open one
+    pub fn wheel(&mut self, time: f64, position: (f32, f32), continuous: bool) -> Step {
+        if !continuous {
+            return Step {
+                end: self.open.take().map(|(_, at)| at),
+                phase: ScrollPhase::Moved,
+            };
+        }
+        let continues = self
+            .open
+            .is_some_and(|(last, at)| time - last <= IDLE && far(at, position) <= DRIFT);
+        let end = if continues { None } else { self.open.map(|(_, at)| at) };
+        self.open = Some((time, position));
+        Step {
+            end,
+            phase: if continues {
+                ScrollPhase::Moved
+            } else {
+                ScrollPhase::Started
+            },
+        }
+    }
+
+    /// the pointer moved: ends the open sequence once it left the spot it scrolled at
+    pub fn moved(&mut self, position: (f32, f32)) -> Option<(f32, f32)> {
+        let (_, at) = self.open?;
+        if far(at, position) > DRIFT {
+            self.open.take().map(|(_, at)| at)
+        } else {
+            None
+        }
+    }
+
+    /// the pointer left or the input was cancelled: ends the open sequence
+    pub fn end(&mut self) -> Option<(f32, f32)> {
+        self.open.take().map(|(_, at)| at)
+    }
+}
+
+fn far(a: (f32, f32), b: (f32, f32)) -> f32 {
+    (a.0 - b.0).hypot(a.1 - b.1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HERE: (f32, f32) = (100.0, 100.0);
+
+    #[test]
+    fn the_first_event_starts() {
+        let step = WheelLatch::default().wheel(0.0, HERE, true);
+        assert_eq!(step.phase, ScrollPhase::Started);
+        assert_eq!(step.end, None);
+    }
+
+    #[test]
+    fn quick_events_stay_one_sequence() {
+        let mut latch = WheelLatch::default();
+        latch.wheel(0.0, HERE, true);
+        for time in [16.0, 40.0, 100.0, 240.0] {
+            let step = latch.wheel(time, (101.0, 99.0), true);
+            assert_eq!(step.phase, ScrollPhase::Moved);
+            assert_eq!(step.end, None);
+        }
+    }
+
+    #[test]
+    fn a_pause_starts_a_new_sequence_and_ends_the_old_one() {
+        let mut latch = WheelLatch::default();
+        latch.wheel(0.0, HERE, true);
+        latch.wheel(50.0, HERE, true);
+        let step = latch.wheel(50.0 + IDLE + 1.0, HERE, true);
+        assert_eq!(step.phase, ScrollPhase::Started);
+        assert_eq!(step.end, Some(HERE));
+        assert_eq!(latch.wheel(250.0, HERE, true).phase, ScrollPhase::Moved);
+    }
+
+    #[test]
+    fn a_wheel_event_elsewhere_starts_a_new_sequence() {
+        let mut latch = WheelLatch::default();
+        latch.wheel(0.0, HERE, true);
+        let step = latch.wheel(10.0, (300.0, 100.0), true);
+        assert_eq!(step.phase, ScrollPhase::Started);
+        assert_eq!(step.end, Some(HERE));
+    }
+
+    #[test]
+    fn a_pointer_move_ends_the_sequence_and_the_next_event_starts() {
+        let mut latch = WheelLatch::default();
+        latch.wheel(0.0, HERE, true);
+        assert_eq!(latch.moved((101.0, 101.0)), None);
+        assert_eq!(latch.moved((200.0, 100.0)), Some(HERE));
+        assert_eq!(latch.moved((300.0, 100.0)), None);
+        let step = latch.wheel(20.0, (200.0, 100.0), true);
+        assert_eq!(step.phase, ScrollPhase::Started);
+        assert_eq!(step.end, None);
+    }
+
+    #[test]
+    fn line_steps_are_never_a_sequence() {
+        let mut latch = WheelLatch::default();
+        for time in [0.0, 10.0, 500.0] {
+            assert_eq!(
+                latch.wheel(time, HERE, false),
+                Step {
+                    end: None,
+                    phase: ScrollPhase::Moved
+                }
+            );
+        }
+        assert_eq!(latch.moved((500.0, 500.0)), None);
+    }
+
+    #[test]
+    fn a_line_step_closes_a_pixel_sequence() {
+        let mut latch = WheelLatch::default();
+        latch.wheel(0.0, HERE, true);
+        assert_eq!(latch.wheel(10.0, HERE, false).end, Some(HERE));
+        assert_eq!(latch.wheel(20.0, HERE, true).phase, ScrollPhase::Started);
+    }
+
+    #[test]
+    fn end_closes_once() {
+        let mut latch = WheelLatch::default();
+        latch.wheel(0.0, HERE, true);
+        assert_eq!(latch.end(), Some(HERE));
+        assert_eq!(latch.end(), None);
+    }
+}
