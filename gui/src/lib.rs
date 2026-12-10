@@ -14,6 +14,7 @@ pub mod loader;
 pub mod mesh;
 pub mod path;
 pub mod rectangle;
+pub mod scale;
 pub mod shadow;
 pub mod style;
 pub mod text;

@@ -2395,6 +2395,142 @@ fn image_update_rejects_short_buffers_without_panicking() {
 }
 
 #[test]
+fn text_scale_reflows_widgets_without_clipping_text() {
+    use core::time::Duration;
+
+    use blit::{Axis, FrameInfo, Id, LogicalSize, Tree, input::Input};
+    use blit_gui::{
+        Context as _,
+        text::{Text, TextOptions, TextWrap},
+    };
+    use blit_widget::layout::flex;
+
+    const WIDTH: usize = 320;
+    const HEIGHT: usize = 1200;
+    const PARAGRAPH: &str = "A longer paragraph of text that wraps across several lines when the column is narrow";
+
+    struct Label {
+        text: &'static str,
+        size: f32,
+        options: TextOptions,
+        id: Id,
+    }
+
+    let wrapped = TextOptions::new().wrap(TextWrap::Word);
+    let label = |text, size, options| Label {
+        text,
+        size,
+        options,
+        id: Id::ROOT,
+    };
+    let style = |size| TextStyle::new().size(size);
+
+    let mut heights = [0.0f32; 3];
+    let mut paragraph_heights = [0.0f32; 3];
+    for (index, text_scale) in [1.0, 1.5, 2.0].into_iter().enumerate() {
+        let mut renderer = new_renderer(VecBuffer::<Xrgb8888>::new(WIDTH, HEIGHT), renderer_config());
+        renderer.text().set_text_scale(text_scale);
+        let mut labels = [
+            label("Settings", 20.0, TextOptions::new()),
+            label(PARAGRAPH, 12.0, wrapped),
+            label("Cancel", 14.0, TextOptions::new()),
+            label("Save", 14.0, TextOptions::new()),
+            label("Two\nlines", 12.0, TextOptions::new()),
+        ];
+        let mut tree = Tree::default();
+        let mut areas = Vec::new();
+        for _ in 0..2 {
+            areas.clear();
+            tree.build(
+                &mut renderer,
+                FrameInfo::new(LogicalSize::new(WIDTH as f32, HEIGHT as f32)),
+                Duration::ZERO,
+                Input::None,
+                |ui: blit::Ui<'_, _>| {
+                    let mut column = ui.layout(flex::column::<f32>().gap(8.0));
+                    for label in &mut labels[..2] {
+                        let mut child = column.child().ui();
+                        child.insert(Text::new(label.text).style(style(label.size)).options(label.options));
+                        label.id = child.id();
+                    }
+                    let mut row = column.child().layout(flex::layout::<f32>(Axis::Horizontal).gap(8.0));
+                    for label in &mut labels[2..4] {
+                        let mut child = row.child().ui();
+                        child.insert(Text::new(label.text).style(style(label.size)).options(label.options));
+                        label.id = child.id();
+                    }
+                    drop(row);
+                    let mut child = column.child().ui();
+                    child.insert(Text::new(labels[4].text).style(style(labels[4].size)));
+                    labels[4].id = child.id();
+                    drop(child);
+                    for label in &labels {
+                        areas.push(column.node(label.id).area());
+                    }
+                },
+            );
+            tree.layout(&mut renderer);
+            Rectangle::new()
+                .background(Color::WHITE)
+                .paint(renderer.screen().to_logical(SCALE), &mut renderer);
+            tree.paint(&mut renderer, Renderer::push_clip, Renderer::pop_clip);
+            renderer.render(1);
+        }
+        let areas: Vec<_> = areas.into_iter().map(|area| area.expect("laid out")).collect();
+
+        // the box of every label holds the text measured at its width
+        for (label, area) in labels.iter().zip(&areas) {
+            let run = renderer.text().text_run(label.text, style(label.size));
+            let max_width = (label.options.wrap != TextWrap::None).then_some(area.width);
+            let natural = renderer.text().measure(run, max_width, label.options).natural;
+            assert!(
+                area.height >= natural.height - 0.01 && area.width >= natural.width - 0.01,
+                "{:?} at {text_scale}: {area:?} holds {natural:?}",
+                label.text
+            );
+            assert!(
+                area.x + area.width <= WIDTH as f32 + 0.01,
+                "{:?} at {text_scale}",
+                label.text
+            );
+        }
+
+        // every inked pixel lies inside some label box
+        let mut ink = 0;
+        for y in 0..HEIGHT as i32 {
+            for x in 0..WIDTH as i32 {
+                if renderer.buffer().pixels()[y as usize * WIDTH + x as usize].raw() == 0xffffff {
+                    continue;
+                }
+                ink += 1;
+                assert!(
+                    areas.iter().any(|area| {
+                        (x as f32) >= area.x - 1.0
+                            && (x as f32) < area.x + area.width + 1.0
+                            && (y as f32) >= area.y - 1.0
+                            && (y as f32) < area.y + area.height + 1.0
+                    }),
+                    "ink at ({x}, {y}) outside every label at {text_scale}"
+                );
+            }
+        }
+        assert!(ink > 0);
+        heights[index] = areas[0].height;
+        paragraph_heights[index] = areas[1].height;
+    }
+
+    // text grows with the scale and the wrapped paragraph takes more lines
+    assert!(
+        heights[1] > heights[0] * 1.4 && heights[2] > heights[0] * 1.9,
+        "{heights:?}"
+    );
+    assert!(
+        paragraph_heights[1] > paragraph_heights[0] * 1.5 && paragraph_heights[2] > paragraph_heights[1] * 1.2,
+        "{paragraph_heights:?}"
+    );
+}
+
+#[test]
 fn image_region_updates_respect_the_texture_rect_origin() {
     let mut renderer = new_renderer(VecBuffer::<Xrgb8888>::new(4, 4), renderer_config());
     let mut data = ImageData::new(ImagePixels::Owned([0; 8].into()), ImageFormat::Luma8, 4, 4);
@@ -2435,4 +2571,43 @@ fn image_region_updates_respect_the_texture_rect_origin() {
         renderer.update_image_region(&image, region(0, 0), &[1], 1),
         Err(ImageError::OutOfBounds)
     );
+}
+
+#[test]
+fn text_scale_change_regrows_nodes_on_the_same_renderer_and_tree() {
+    use core::time::Duration;
+
+    use blit::{FrameInfo, LogicalSize, Tree, input::Input};
+    use blit_gui::{Context as _, text::Text};
+
+    let mut renderer = new_renderer(VecBuffer::<Xrgb8888>::new(200, 100), renderer_config());
+    let mut tree = Tree::default();
+    let area = core::cell::Cell::new(None);
+    let mut step = |renderer: &mut Renderer<_>| {
+        tree.build(
+            renderer,
+            FrameInfo::new(LogicalSize::new(200.0, 100.0)),
+            Duration::ZERO,
+            Input::None,
+            |ui: blit::Ui<'_, _>| {
+                let mut column = ui.layout(blit_widget::layout::flex::column::<f32>());
+                let mut child = column.child().ui();
+                child.insert(Text::new("Scale me"));
+                let id = child.id();
+                drop(child);
+                area.set(column.node(id).area());
+            },
+        );
+        tree.layout(renderer);
+        tree.paint(renderer, Renderer::push_clip, Renderer::pop_clip);
+        renderer.render(1);
+    };
+    step(&mut renderer);
+    step(&mut renderer);
+    let before = area.get().unwrap();
+    renderer.text().set_text_scale(2.0);
+    step(&mut renderer);
+    step(&mut renderer);
+    let after = area.get().unwrap();
+    assert!(after.width > before.width * 1.9 && after.height > before.height * 1.9);
 }
