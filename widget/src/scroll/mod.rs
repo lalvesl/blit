@@ -34,7 +34,12 @@ struct Inertia {
     remainder: f32,
     sample_time: Option<Duration>,
     pending_delta: f32,
+    /// when the content last moved by input
+    latch: Option<Duration>,
 }
+
+/// how long a scroll area keeps taking wheel steps after it last moved
+const LATCH: Duration = Duration::from_millis(250);
 
 impl<T: Scalar> ScrollState<T> {
     pub fn new() -> Self {
@@ -273,7 +278,19 @@ fn update<C: Context>(
         state.content_extent = axis.extent(area.size());
     }
 
-    let motion = content_input(ui, axis);
+    // a wheel step keeps going to this area for a moment after it last moved, so a flick that reaches the
+    // edge is not handed to the parent halfway
+    let now = ui.time();
+    let latched = state.inertia.latch.is_some_and(|last| now.saturating_sub(last) < LATCH) || state.is_moving();
+    let maximum = state.maximum_offset();
+    let limits = (
+        latched || state.offset > C::Scalar::ZERO,
+        latched || state.offset < maximum,
+    );
+    let motion = content_input(ui, axis, limits);
+    if motion.delta != Point::ZERO || motion.active {
+        state.inertia.latch = Some(now);
+    }
     if motion.active || motion.deactivated || motion.delta != Point::ZERO {
         state.request = Request::default();
     }
@@ -382,8 +399,12 @@ fn scrollbar_input<C: Context>(
 }
 
 /// wheel scrolling and touch panning over the content
-fn content_input<C: Context>(ui: &mut Ui<'_, C>, axis: Axis) -> interact::scroll::Response {
-    let scroll = ui.interact(interact::scroll().axis(axis));
+fn content_input<C: Context>(
+    ui: &mut Ui<'_, C>,
+    axis: Axis,
+    (can_start, can_end): (bool, bool),
+) -> interact::scroll::Response {
+    let scroll = ui.interact(interact::scroll().axis(axis).can_start(can_start).can_end(can_end));
     let pan = ui.interact(interact::drag().axis(axis).touch_only(true));
     if !pan.active && !pan.deactivated {
         return scroll;

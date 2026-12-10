@@ -49,7 +49,7 @@ impl<'state, T: Scalar> ScrollList<'state, T> {
         let size = viewport.map_or(ui.screen().size(), |area| area.size());
         let extent = axis.extent(size);
         let overscan = extent.repeat(VIEWPORTS);
-        let motion = content_input(&mut ui, axis);
+        let motion = content_input(&mut ui, axis, (true, true));
         // the scrollbar and the rows key into scopes of their own, so no row key meets a part
         let (parts, rows) = (ui.scope(), ui.scope());
         let (thumb_active, scrollbar) = scrollbar_input(&mut state.inertia, &mut ui, parts, axis, extent);

@@ -9,6 +9,13 @@ builder! {
         new(),
         #[into]
         axis: Option<Axis> = None,
+        /// whether the widget can still scroll toward the start (up, left)
+        ///
+        /// a new sequence that only moves toward a side that is `false` is left to ancestors, like a browser
+        /// chaining scroll to the parent once the child is at its edge. a sequence already held keeps going
+        can_start: bool = true,
+        /// whether the widget can still scroll toward the end (down, right), see `can_start`
+        can_end: bool = true,
     }
 }
 
@@ -78,6 +85,12 @@ impl Interact {
                     .is_some_and(|axis| (axis == Axis::Horizontal) != (x.abs() > y.abs())))
         {
             return Response::default();
+        }
+        if !held && let Some(axis) = self.axis {
+            let along = if axis == Axis::Horizontal { x } else { y };
+            if (along > 0.0 && !self.can_end) || (along < 0.0 && !self.can_start) {
+                return Response::default();
+            }
         }
         // a cancellation ends this widget's sequence, so it must not take the next one
         if event.phase != Phase::Cancelled {
@@ -343,5 +356,37 @@ mod tests {
         assert_eq!(wheel(ScrollPhase::Started, true, 0.0, 0.0), (false, false));
         assert_eq!(wheel(ScrollPhase::Moved, true, 1.0, 5.0), (true, false));
         assert_eq!(wheel(ScrollPhase::Moved, true, 5.0, 1.0), (true, false));
+    }
+
+    #[test]
+    fn a_new_sequence_at_the_edge_goes_to_the_ancestor() {
+        let mut tree = Tree::<TestContext>::default();
+        let build = |mut ui: Ui<'_, TestContext>| {
+            let outer = ui.interact(interact::scroll().axis(Axis::Vertical));
+            let inner = ui
+                .layout(())
+                .child()
+                .ui()
+                .interact(interact::scroll().axis(Axis::Vertical).can_end(false));
+            (outer, inner)
+        };
+        step(&mut tree, Input::None, build);
+        let mut wheel = |phase, continuous, delta_y| {
+            let input = Input::Scroll {
+                position: Point::new(10.0, 10.0),
+                delta: Point::new(0.0, delta_y),
+                continuous,
+                phase,
+                modifiers: Modifiers::NONE,
+            };
+            let (outer, inner) = step(&mut tree, input, build);
+            (outer.delta != Point::ZERO, inner.delta != Point::ZERO)
+        };
+        // down is blocked in the inner one, up is not
+        assert_eq!(wheel(ScrollPhase::Moved, false, 5.0), (true, false));
+        assert_eq!(wheel(ScrollPhase::Moved, false, -5.0), (false, true));
+        // a trackpad sequence stays with whoever took it
+        assert_eq!(wheel(ScrollPhase::Started, true, 3.0), (true, false));
+        assert_eq!(wheel(ScrollPhase::Moved, true, -3.0), (true, false));
     }
 }
