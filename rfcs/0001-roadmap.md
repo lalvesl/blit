@@ -178,3 +178,35 @@ and apply it to boxes, clips and text together.
 - [ ] A single example runs on web, Windows, macOS, Linux, Android and iOS.
 - [ ] That example is usable with keyboard only and with a screen reader on
       at least one native OS and the web.
+
+## Integration status
+
+`integration/all` merges every roadmap branch (0002 to 0016) and wires the pieces that were written against each other's
+interfaces before they existed.
+
+Done:
+
+- 0008 text editing and 0004 web: the web host drives its hidden text field from `Tree::text_input()` (inputmode, caret,
+  value and selection), a password uses an `<input type=password>` that never receives its text, and the 0010 rule that a
+  mirror input owns focus stays. `WebContext::text_field`, `TextField`, `InputMode` and `EnterKey` of the web crate are
+  gone. Input method preedit reaches the widget as `Input::Composition`.
+- 0008 password and 0006 semantics: a password `TextInput` sets `SemanticState::PASSWORD` and no value, so 0009 and 0010
+  announce a password field and never read the secret.
+- 0011 zoom and 0004 web: `CanvasText` honours `set_text_scale`, and the web host keeps `Scales` on `WebContext`
+  (`physical = devicePixelRatio * zoom`, text scale to the text system, pointer conversion divides by it).
+- 0013 preferences and 0004 web: reduced motion, color scheme and contrast come from `matchMedia`, sent as
+  `Input::Preferences` at startup and from the change listeners of the queries.
+- 0003 image loading and 0004 web: `WebContext::load_image` decodes with `createImageBitmap`, `OffscreenCanvas` and
+  `getImageData` behind `ImageLoader`, and a finished decode wakes the frame loop. Verified in headless chromium by the
+  `hello` example, which loads a 2x2 bmp from a data url.
+
+Not done:
+
+- Web: ctrl and plus, minus, zero zoom controls and pinch zoom (0011), and text scale from the preference (the web
+  preference is always `1.0`).
+- Web: an app hook to override the preferences, like `Application::preferences` on the desktop.
+- Web image loader: svg (a blob without a size does not decode in browsers), the size hint, a cache with `trim`, and
+  `copyExternalImageToTexture` for wgpu.
+- Web: a password manager or screen reader test of the password field, and Firefox, Safari and mobile browsers.
+- 0014 canvas fallback fonts through `FontFace` (`CanvasText` still uses one css font stack).
+- The android, x11 and wayland apps of 0016 were not run on the integrated tree.
