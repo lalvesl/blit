@@ -48,6 +48,15 @@ use winit::{
     event_loop::{EventLoopClosed, EventLoopProxy as WinitEventLoopProxy},
 };
 
+/// lends a graphics backend to an [`ImageLoader`](blit_gui::loader::ImageLoader)
+pub struct GraphicsSink<'a, G: ?Sized>(pub &'a mut G);
+
+impl<G: GraphicsBackend + ?Sized> blit_gui::loader::ImageSink for GraphicsSink<'_, G> {
+    fn create_image(&mut self, data: ImageData) -> ImageHandle {
+        self.0.create_image(data)
+    }
+}
+
 pub type GraphicsError = Box<dyn Error>;
 
 pub trait GraphicsBackend: blit_gui::Context + 'static {

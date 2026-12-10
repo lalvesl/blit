@@ -459,6 +459,12 @@ impl<B: PixelBuffer, S: RenderStrategy<B>, D: DamageTracker> Renderer<B, S, D> {
     }
 }
 
+impl<B: PixelBuffer, S: RenderStrategy<B>, D: DamageTracker> blit_gui::loader::ImageSink for Renderer<B, S, D> {
+    fn create_image(&mut self, data: ImageData) -> ImageHandle {
+        Renderer::create_image(self, data)
+    }
+}
+
 impl<B: PixelBuffer, S: RenderStrategy<B>, D: DamageTracker> blit::Context for Renderer<B, S, D> {
     type Scalar = f32;
 }

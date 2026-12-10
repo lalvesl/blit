@@ -9,6 +9,8 @@ members = [
     "gui/widget",
     "gui/cpu",
     "gui/gpu",
+    "gui/image-native",
+    "gui/svg-path",
     "gui/text-parley",
     "profile",
     "tui",
@@ -33,6 +35,8 @@ blit-executor = { path = "executor", version = "0.1.0" }
 blit-gui = { path = "gui", version = "0.1.0" }
 blit-gui-widget = { path = "gui/widget", version = "0.1.0" }
 blit-wgpu = { path = "gui/gpu", version = "0.1.0" }
+blit-image-native = { path = "gui/image-native", version = "0.1.0" }
+blit-svg-path = { path = "gui/svg-path", version = "0.1.0" }
 blit-profile = { path = "profile", version = "0.1.0" }
 blit-widget = { path = "widget", version = "0.1.0" }
 blit-text-parley = { path = "gui/text-parley", version = "0.1.0" }
@@ -41,3 +45,29 @@ hashbrown = "0.17.1"
 libm = "0.2.16"
 pollster = "1.0.0"
 wgpu = { version = "30.0.1", default-features = false }
+
+# test images are encoded in the tests, including 4K ones, so the encoders and
+# the decoders they are checked against are optimised in the dev profile
+[profile.dev.package.jpeg-encoder]
+opt-level = 3
+
+[profile.dev.package.png]
+opt-level = 3
+
+[profile.dev.package.fdeflate]
+opt-level = 3
+
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
+[profile.dev.package.crc32fast]
+opt-level = 3
+
+[profile.dev.package.zune-png]
+opt-level = 3
+
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+
+[profile.dev.package.zune-inflate]
+opt-level = 3
