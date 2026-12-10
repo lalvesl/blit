@@ -1,4 +1,4 @@
-use blit::{KeyboardEvent, LogicalRect, Paint, Sides, StrSource, input::InputMode};
+use blit::{FormMeta, KeyboardEvent, LogicalRect, Paint, Sides, StrSource, input::InputMode};
 use blit_gui::{
     Context,
     color::Color,
@@ -26,6 +26,10 @@ blit::builder! {
         password: bool = false,
         /// the keyboard a touch host shows
         input_mode: InputMode = InputMode::Text,
+        /// makes the input a field of a form, so a web host gives it a real form control that autofill and
+        /// password managers can see, other hosts ignore it
+        #[into]
+        form: Option<FormMeta> = None,
         keymap: fn(KeyboardEvent<'_>, bool) -> Option<Edit> = default_keymap,
         style: TextStyle<'a> = TextStyle::new(),
         padding: Sides<f32> = Sides::all(0.0),
@@ -49,6 +53,7 @@ impl TextInput<'_> {
             label,
             password,
             input_mode,
+            form,
             keymap,
             style,
             padding,
@@ -83,6 +88,9 @@ impl TextInput<'_> {
                 cx.text().caret_rect(area, &request, cursor, upstream)
             },
         );
+        if let Some(form) = form {
+            ui.form_field(form.input_mode(input_mode), state.value(), state.selection(), multiline);
+        }
         let (display, color) = if state.value().is_empty() && state.preedit().is_none() {
             let placeholder = ui.scratch().str(placeholder);
             if placeholder.is_empty() {

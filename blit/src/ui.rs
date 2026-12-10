@@ -354,6 +354,26 @@ impl<'ui, C: Context> Ui<'ui, C> {
         self.tree.text_input = Some(request);
     }
 
+    /// registers this node as a field of a form, see [`Tree::form_fields`](crate::Tree::form_fields)
+    ///
+    /// call it every build the field exists. `value` is the field's text, also for a password
+    pub fn form_field(&mut self, meta: FormMeta, value: &str, selection: (usize, usize), multiline: bool) {
+        self.tree.form_fields.push(FormField {
+            id: self.id,
+            meta,
+            value: value.into(),
+            selection,
+            multiline,
+        });
+    }
+
+    /// tells the host the form group `form` was submitted, see [`Tree::form_submits`](crate::Tree::form_submits)
+    pub fn submit_form(&mut self, form: &str) {
+        if !self.tree.form_submits.iter().any(|submitted| submitted == form) {
+            self.tree.form_submits.push(form.into());
+        }
+    }
+
     /// the id of this node's structural parent, or its own for the root
     pub fn parent_id(&self) -> Id {
         let nodes = &self.tree.nodes;

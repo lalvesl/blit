@@ -19,6 +19,7 @@ use blit::{
 mod animation;
 mod bump;
 mod focus;
+mod forms;
 mod interact;
 mod semantics;
 mod preferences;

@@ -107,6 +107,7 @@ extern crate alloc;
 pub use self::{
     animation::{Animation, AnimationOptions, Easing, Motion, MotionProps, Spring, Tween},
     focus::{FocusGroup, FocusScope},
+    form::{EnterKeyHint, FieldType, FormField, FormFieldView, FormMeta},
     frame_store::{FrameSlice, FrameSliceBuilder, FrameStore, FrameStoreMut, HasFrameStore},
     geometry::{
         Constraints, Corners, LogicalPoint, LogicalRect, LogicalSize, PhysicalPoint, PhysicalRect, PhysicalSize, Point,
@@ -126,6 +127,7 @@ pub use self::{
 mod animation;
 mod arena;
 mod focus;
+mod form;
 mod frame_store;
 mod geometry;
 mod interact;
@@ -313,6 +315,10 @@ pub struct Tree<C: Context> {
     /// focus requested during this build, applied once it resolves
     focus: FocusRequest,
     text_input: Option<TextInputRequest<C::Scalar>>,
+    /// text inputs that belong to a form, registered in this build
+    form_fields: Vec<FormField>,
+    /// forms the app submitted in this build
+    form_submits: Vec<alloc::string::String>,
 
     //
     // node kinds & storage
@@ -370,6 +376,8 @@ impl<C: Context> Default for Tree<C> {
             timers: Vec::new(),
             focus: FocusRequest::Keep,
             text_input: None,
+            form_fields: Vec::new(),
+            form_submits: Vec::new(),
 
             layout_kinds: Vec::new(),
             bump: BumpArena::default(),
@@ -414,6 +422,34 @@ impl<C: Context> Tree<C> {
         self.text_input.as_ref()
     }
 
+    /// the text inputs that belong to a form in the latest build, with their place in the latest layout
+    ///
+    /// hosts that give the platform real form controls mirror these. valid after [`Self::layout`]
+    pub fn form_fields(&self) -> impl Iterator<Item = FormFieldView<'_, C::Scalar>> {
+        self.form_fields.iter().filter_map(|field| {
+            let node = self.slots.node(field.id)?;
+            let bounds = self.placements.get(node.index()).copied()?;
+            let clip = self
+                .resolved_clips
+                .get(node.index())
+                .and_then(|clip| clip.index())
+                .map_or(self.screen, |clip| self.interaction.clips[clip].bounds);
+            Some(FormFieldView {
+                field,
+                bounds,
+                clip,
+                inert: self.is_inert(node),
+            })
+        })
+    }
+
+    /// the forms the app submitted in the latest build, by group name
+    ///
+    /// a host with real form elements submits them, which is what lets a password manager offer to save
+    pub fn form_submits(&self) -> &[alloc::string::String] {
+        &self.form_submits
+    }
+
     /// rebuilds the tree for one input
     ///
     /// call [`Self::layout`] after every build, as the next build reads that layout
@@ -455,6 +491,8 @@ impl<C: Context> Tree<C> {
         self.focus = FocusRequest::Keep;
         self.navigation.begin();
         self.text_input = None;
+        self.form_fields.clear();
+        self.form_submits.clear();
         self.measures.clear();
         self.paints.clear();
         self.aux.clear();
