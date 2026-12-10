@@ -13,7 +13,7 @@ the stacked-branch workflow.
 | RFC  | Title                                   | Branch                    | Status  |
 | ---- | --------------------------------------- | ------------------------- | ------- |
 | 0001 | [Roadmap](0001-roadmap.md)              | `rfc/roadmap`             | DRAFT   |
-| 0002 | [Mutable images](0002-mutable-images.md) | `feat/image-mutable`     | PLANNED |
+| 0002 | [Mutable images](0002-mutable-images.md) | `feat/image-mutable`     | IMPLEMENTED |
 | 0003 | [Image loading](0003-image-loading.md)  | `feat/image-loader`       | PLANNED |
 | 0004 | [Web platform crate](0004-web-platform.md) | `feat/web-platform`    | PLANNED |
 | 0005 | [Video](0005-video.md)                  | `feat/video`              | PLANNED |

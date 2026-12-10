@@ -1,4 +1,4 @@
-use blit_gui::image::ImageTiling;
+use blit_gui::image::{ImageError, ImageTiling};
 
 use super::*;
 use crate::pipeline::FIXED_SHIFT;
@@ -127,4 +127,73 @@ fn bilinear_image_phase_is_unclamped_and_handles_large_offsets() {
     assert_eq!(step, 1.0);
     assert_eq!(phase, 2.0);
     assert!(wrap);
+}
+
+#[test]
+fn image_updates_validate_and_bump_generation() {
+    let (device, queue) = wgpu::Device::noop(&Default::default());
+    let mut renderer = Renderer::new(
+        device,
+        queue,
+        wgpu::TextureFormat::Rgba8Unorm,
+        Box::new(blit_text_parley::Backend::new(blit_text_parley::parley::FontContext {
+            collection: blit_text_parley::parley::fontique::Collection::new(
+                blit_text_parley::parley::fontique::CollectionOptions {
+                    shared: false,
+                    system_fonts: false,
+                },
+            ),
+            source_cache: Default::default(),
+        })),
+        RendererConfig::default(),
+    );
+    let image = renderer.create_image(ImageData::new(
+        blit_gui::image::ImagePixels::Static(&[1, 2, 3, 4, 5, 6]),
+        ImageFormat::Rgb8,
+        2,
+        1,
+    ));
+    let id = image.id();
+    let region = |x, width| blit::Rect {
+        x,
+        y: 0,
+        width,
+        height: 1,
+    };
+    let same = || {
+        ImageData::new(
+            blit_gui::image::ImagePixels::Owned([6, 5, 4, 3, 2, 1].into()),
+            ImageFormat::Rgb8,
+            2,
+            1,
+        )
+    };
+    renderer.update_image(&image, same()).unwrap();
+    renderer
+        .update_image_region(&image, region(1, 1), &[7, 8, 9], 3)
+        .unwrap();
+    assert_eq!((image.id(), image.generation()), (id, 2));
+    assert_eq!(
+        renderer.update_image_region(&image, region(1, 2), &[0; 6], 6),
+        Err(ImageError::OutOfBounds)
+    );
+    assert_eq!(
+        renderer.update_image_region(&image, region(0, 2), &[0; 3], 6),
+        Err(ImageError::InvalidData)
+    );
+    let wrong = ImageData::new(blit_gui::image::ImagePixels::Static(&[0; 4]), ImageFormat::Luma8, 2, 2);
+    assert_eq!(renderer.update_image(&image, wrong), Err(ImageError::Mismatch));
+    assert_eq!(image.generation(), 2);
+
+    let limit = renderer.device.limits().max_texture_dimension_2d + 1;
+    let oversized = renderer.create_image(ImageData::new(
+        blit_gui::image::ImagePixels::Owned(vec![0; limit as usize].into()),
+        ImageFormat::Luma8,
+        limit,
+        1,
+    ));
+    assert_eq!(
+        renderer.update_image_region(&oversized, region(0, 1), &[0], 1),
+        Err(ImageError::Unsupported)
+    );
 }

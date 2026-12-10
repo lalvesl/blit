@@ -1,7 +1,7 @@
 use blit::PhysicalRect;
 use blit_gui::{
     color::Color,
-    image::{ImageHandle, ImageId, ImageTiling},
+    image::{ImageFormat, ImageHandle, ImageId, ImageLayout, ImageTiling},
     style::BorderRadius,
 };
 use bytemuck::{Pod, Zeroable};
@@ -153,6 +153,9 @@ pub struct StoredImage {
     pub bind_group: wgpu::BindGroup,
     pub mask_color: Option<Color>,
     pub texture_origin: [u32; 2],
+    /// absent for the shared empty image
+    pub texture: Option<wgpu::Texture>,
+    pub layout: ImageLayout,
 }
 
 pub fn grow_buffer<T>(device: &wgpu::Device, buffer: &mut wgpu::Buffer, items: &[T], label: &str) {
@@ -308,4 +311,11 @@ pub mod image_flag {
     pub const BILINEAR: u32 = 4;
     pub const MASK: u32 = 8;
     pub const COLORIZE: u32 = 16;
+}
+
+pub fn texture_format(format: ImageFormat) -> (wgpu::TextureFormat, Option<Color>) {
+    match format {
+        ImageFormat::Alpha8(color) => (wgpu::TextureFormat::R8Unorm, Some(color)),
+        _ => (wgpu::TextureFormat::Rgba8Unorm, None),
+    }
 }

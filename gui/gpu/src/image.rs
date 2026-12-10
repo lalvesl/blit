@@ -5,7 +5,7 @@ use crate::{DrawContext, Instance, Pipeline, Renderer, image_axis, image_flag, p
 
 impl Paint<Image> for Renderer {
     fn paint(&mut self, area: LogicalRect, request: &Image) {
-        self.record(area).push(request.clone(), draw);
+        self.record(area).push(request.recorded(), draw);
     }
 }
 

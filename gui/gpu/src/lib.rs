@@ -14,11 +14,11 @@ mod timestamp;
 
 use std::hash::Hasher;
 
-use blit::{LogicalRect, PhysicalRect, Scale2, ScratchBuffer};
+use blit::{LogicalRect, PhysicalRect, Rect, Scale2, ScratchBuffer};
 use blit_gui::{
     color::Color,
     display_list::{Compare, DisplayList},
-    image::{ImageData, ImageFormat, ImageHandle},
+    image::{ImageData, ImageError, ImageFormat, ImageHandle, ImageLayout},
     style::BorderRadius,
     text::TextSystem,
 };
@@ -29,7 +29,7 @@ use pipeline::{
     Batch, Clip, DRAW_TEXT, Effects, Frame, GlyphInstance, GradientStop, INITIAL_CLIPS, INITIAL_DRAWS, INITIAL_GLYPHS,
     INITIAL_INSTANCES, INITIAL_MESH_DATA, INITIAL_STOPS, INSET_SHADOW, Instance, MeshData, OUTSET_SHADOW, Pipeline,
     StoredImage, data_bind_group, grow_buffer, image_axis, image_flag, physical_radii, physical_rect, premultiplied,
-    push_draw,
+    push_draw, texture_format,
 };
 use render::Replay;
 pub use render::{DrawContext, PrepareContext, Render, RenderContext};
@@ -326,6 +326,17 @@ impl Renderer {
             bind_group: empty_texture.clone(),
             mask_color: Some(Color::TRANSPARENT),
             texture_origin: [0, 0],
+            texture: None,
+            layout: ImageLayout {
+                size: blit::Size::new(1, 1),
+                texture_rect: Rect {
+                    x: 0,
+                    y: 0,
+                    width: 1,
+                    height: 1,
+                },
+                format: ImageFormat::Alpha8(Color::TRANSPARENT),
+            },
         });
         let empty_image = images.get(empty).unwrap().handle.clone();
         let timestamps = timestamp::Timestamps::new(&device);
@@ -411,54 +422,7 @@ impl Renderer {
             height: data.texture_rect.height,
             depth_or_array_layers: 1,
         };
-        let source = data.pixels.bytes();
-        let (format, row_bytes, mask_color, pixels): (_, usize, _, &[u8]) = match data.format {
-            ImageFormat::Rgba8Premultiplied => (wgpu::TextureFormat::Rgba8Unorm, data.stride_bytes, None, source),
-            ImageFormat::Alpha8(color) => (wgpu::TextureFormat::R8Unorm, data.stride_bytes, Some(color), source),
-            ImageFormat::Rgb8 | ImageFormat::Luma8 | ImageFormat::Rgba8 => {
-                let pixels = (copy_size.width as usize)
-                    .checked_mul(copy_size.height as usize)
-                    .and_then(|pixels| pixels.checked_mul(4))
-                    .expect("image data is too large");
-                self.upload.clear();
-                self.upload.reserve(pixels);
-                for y in 0..copy_size.height as usize {
-                    let row = &source[y * data.stride_bytes..];
-                    match data.format {
-                        ImageFormat::Rgb8 => {
-                            for pixel in row[..copy_size.width as usize * 3].as_chunks::<3>().0 {
-                                self.upload.extend([pixel[0], pixel[1], pixel[2], 255]);
-                            }
-                        }
-                        ImageFormat::Luma8 => {
-                            for value in &row[..copy_size.width as usize] {
-                                self.upload.extend([*value, *value, *value, 255]);
-                            }
-                        }
-                        ImageFormat::Rgba8 => {
-                            for pixel in row[..copy_size.width as usize * 4].as_chunks::<4>().0 {
-                                let alpha = pixel[3] as u16;
-                                self.upload.extend([
-                                    (pixel[0] as u16 * alpha / 255) as u8,
-                                    (pixel[1] as u16 * alpha / 255) as u8,
-                                    (pixel[2] as u16 * alpha / 255) as u8,
-                                    pixel[3],
-                                ]);
-                            }
-                        }
-                        _ => unreachable!(),
-                    }
-                }
-                debug_assert_eq!(self.upload.len(), pixels);
-                (
-                    wgpu::TextureFormat::Rgba8Unorm,
-                    copy_size.width as usize * 4,
-                    None,
-                    self.upload.as_slice(),
-                )
-            }
-        };
-        let bytes_per_row = (copy_size.height > 1).then(|| u32::try_from(row_bytes).expect("image row is too large"));
+        let (format, mask_color) = texture_format(data.format);
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("blit gpu image"),
             size: copy_size,
@@ -469,20 +433,13 @@ impl Renderer {
             usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
-        self.queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            pixels,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row,
-                rows_per_image: None,
-            },
+        self.write_texture(
+            &texture,
+            wgpu::Origin3d::ZERO,
             copy_size,
+            data.format,
+            data.pixels.bytes(),
+            data.stride_bytes,
         );
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -498,8 +455,140 @@ impl Renderer {
             bind_group,
             mask_color,
             texture_origin: [data.texture_rect.x, data.texture_rect.y],
+            texture: Some(texture),
+            layout: data.layout(),
         });
         self.images.get(id).unwrap().handle.clone()
+    }
+
+    /// replaces all pixels of an image in place, keeping its handle
+    ///
+    /// size, format and texture rectangle must match the original
+    /// images too large for the device share one empty texture and cannot be updated
+    /// call before painting a frame so damage tracking sees the new pixels
+    pub fn update_image(&mut self, image: &ImageHandle, data: ImageData) -> Result<(), ImageError> {
+        let stored = self.images.get(image.id().into()).ok_or(ImageError::Unknown)?;
+        let (Some(texture), layout) = (&stored.texture, stored.layout) else {
+            return Err(ImageError::Unsupported);
+        };
+        layout.check_update(&data)?;
+        let size = wgpu::Extent3d {
+            width: layout.texture_rect.width,
+            height: layout.texture_rect.height,
+            depth_or_array_layers: 1,
+        };
+        let texture = texture.clone();
+        self.write_texture(
+            &texture,
+            wgpu::Origin3d::ZERO,
+            size,
+            layout.format,
+            data.pixels.bytes(),
+            data.stride_bytes,
+        );
+        image.bump_generation();
+        Ok(())
+    }
+
+    /// replaces the pixels inside `region`, given in source pixel coordinates
+    ///
+    /// images too large for the device share one empty texture and cannot be updated
+    /// call before painting a frame so damage tracking sees the new pixels
+    pub fn update_image_region(
+        &mut self,
+        image: &ImageHandle,
+        region: Rect<u32>,
+        pixels: &[u8],
+        stride_bytes: usize,
+    ) -> Result<(), ImageError> {
+        let stored = self.images.get(image.id().into()).ok_or(ImageError::Unknown)?;
+        let (Some(texture), layout) = (&stored.texture, stored.layout) else {
+            return Err(ImageError::Unsupported);
+        };
+        layout.check_region(region, pixels, stride_bytes)?;
+        let origin = wgpu::Origin3d {
+            x: region.x - layout.texture_rect.x,
+            y: region.y - layout.texture_rect.y,
+            z: 0,
+        };
+        let size = wgpu::Extent3d {
+            width: region.width,
+            height: region.height,
+            depth_or_array_layers: 1,
+        };
+        let texture = texture.clone();
+        self.write_texture(&texture, origin, size, layout.format, pixels, stride_bytes);
+        image.bump_generation();
+        Ok(())
+    }
+
+    /// converts source pixels to the texture format and queues the upload
+    fn write_texture(
+        &mut self,
+        texture: &wgpu::Texture,
+        origin: wgpu::Origin3d,
+        size: wgpu::Extent3d,
+        format: ImageFormat,
+        source: &[u8],
+        stride_bytes: usize,
+    ) {
+        let (width, height) = (size.width as usize, size.height as usize);
+        let (pixels, row_bytes): (&[u8], usize) = match format {
+            ImageFormat::Rgba8Premultiplied | ImageFormat::Alpha8(_) => (source, stride_bytes),
+            ImageFormat::Rgb8 | ImageFormat::Luma8 | ImageFormat::Rgba8 => {
+                let length = width
+                    .checked_mul(height)
+                    .and_then(|pixels| pixels.checked_mul(4))
+                    .expect("image data is too large");
+                self.upload.clear();
+                self.upload.reserve(length);
+                for y in 0..height {
+                    let row = &source[y * stride_bytes..];
+                    match format {
+                        ImageFormat::Rgb8 => {
+                            for pixel in row[..width * 3].as_chunks::<3>().0 {
+                                self.upload.extend([pixel[0], pixel[1], pixel[2], 255]);
+                            }
+                        }
+                        ImageFormat::Luma8 => {
+                            for value in &row[..width] {
+                                self.upload.extend([*value, *value, *value, 255]);
+                            }
+                        }
+                        ImageFormat::Rgba8 => {
+                            for pixel in row[..width * 4].as_chunks::<4>().0 {
+                                let alpha = pixel[3] as u16;
+                                self.upload.extend([
+                                    (pixel[0] as u16 * alpha / 255) as u8,
+                                    (pixel[1] as u16 * alpha / 255) as u8,
+                                    (pixel[2] as u16 * alpha / 255) as u8,
+                                    pixel[3],
+                                ]);
+                            }
+                        }
+                        _ => unreachable!(),
+                    }
+                }
+                debug_assert_eq!(self.upload.len(), length);
+                (self.upload.as_slice(), width * 4)
+            }
+        };
+        let bytes_per_row = (height > 1).then(|| u32::try_from(row_bytes).expect("image row is too large"));
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin,
+                aspect: wgpu::TextureAspect::All,
+            },
+            pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row,
+                rows_per_image: None,
+            },
+            size,
+        );
     }
 
     /// renders one frame into `target`

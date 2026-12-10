@@ -4,7 +4,7 @@ use blit::{LogicalRect, Paint};
 use blit_cpu::{PixelBuffer, Renderer, Scanline, Xrgb8888};
 pub use blit_cpu::{RendererConfig as Config, render};
 use blit_gui::{
-    image::{ImageData, ImageHandle},
+    image::{ImageData, ImageError, ImageHandle},
     style::BorderRadius,
     text::TextSystem,
 };
@@ -74,6 +74,20 @@ impl blit_gui::Context for Backend {
 impl GraphicsBackend for Backend {
     fn create_image(&mut self, data: ImageData) -> ImageHandle {
         self.renderer.create_image(data)
+    }
+
+    fn update_image(&mut self, image: &ImageHandle, data: ImageData) -> Result<(), ImageError> {
+        self.renderer.update_image(image, data)
+    }
+
+    fn update_image_region(
+        &mut self,
+        image: &ImageHandle,
+        region: blit::Rect<u32>,
+        pixels: &[u8],
+        stride_bytes: usize,
+    ) -> Result<(), ImageError> {
+        self.renderer.update_image_region(image, region, pixels, stride_bytes)
     }
 
     fn resize(&mut self, size: PhysicalSize<u32>) -> Result<(), GraphicsError> {

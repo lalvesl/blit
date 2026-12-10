@@ -16,12 +16,12 @@ mod strategy;
 use alloc::{boxed::Box, vec::Vec};
 use core::{any::TypeId, hash::Hasher, marker::PhantomData, mem::offset_of, ptr::NonNull};
 
-use blit::{LogicalRect, PhysicalRect, Scale2};
+use blit::{LogicalRect, PhysicalRect, Rect, Scale2};
 use blit_gui::{
     Context,
     damage::{DamageTracker, tile::TileDamage},
     display_list::{self, Compare, DisplayList},
-    image::{ImageData, ImageHandle},
+    image::{ImageData, ImageError, ImageHandle},
     style::BorderRadius,
     text::TextSystem,
 };
@@ -162,6 +162,40 @@ impl<B: PixelBuffer, S: RenderStrategy<B>, D: DamageTracker> Renderer<B, S, D> {
     pub fn create_image(&mut self, data: ImageData) -> ImageHandle {
         let id = self.context.images.insert_with(|id| StoredImage::new(id.into(), data));
         self.context.images.get(id).unwrap().handle.clone()
+    }
+
+    /// replaces all pixels of an image, keeping its handle
+    ///
+    /// size, format and texture rectangle must match the original
+    /// call before painting a frame so damage tracking sees the new pixels
+    pub fn update_image(&mut self, image: &ImageHandle, data: ImageData) -> Result<(), ImageError> {
+        let stored = self
+            .context
+            .images
+            .get_mut(image.id().into())
+            .ok_or(ImageError::Unknown)?;
+        stored.data.layout().check_update(&data)?;
+        stored.replace(data);
+        Ok(())
+    }
+
+    /// replaces the pixels inside `region`, given in source pixel coordinates
+    ///
+    /// static pixels are copied to owned storage on the first region update
+    /// call before painting a frame so damage tracking sees the new pixels
+    pub fn update_image_region(
+        &mut self,
+        image: &ImageHandle,
+        region: Rect<u32>,
+        pixels: &[u8],
+        stride_bytes: usize,
+    ) -> Result<(), ImageError> {
+        let stored = self
+            .context
+            .images
+            .get_mut(image.id().into())
+            .ok_or(ImageError::Unknown)?;
+        stored.replace_region(region, pixels, stride_bytes)
     }
 
     /// buffer age counts presentations since this buffer was last used
