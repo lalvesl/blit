@@ -19,12 +19,23 @@ use winit::{
     window::{Window, WindowAttributes, WindowId},
 };
 
+#[cfg(feature = "accesskit")]
+use crate::access::{self, Access};
 use crate::{Application, EventLoopProxy, GraphicsBackend, GraphicsError, RunError, TaskScope};
 
 pub enum Event<T> {
     Input(T),
     TasksReady,
     Paste(String),
+    #[cfg(feature = "accesskit")]
+    Access(accesskit_winit::Event),
+}
+
+#[cfg(feature = "accesskit")]
+impl<T> From<accesskit_winit::Event> for Event<T> {
+    fn from(event: accesskit_winit::Event) -> Self {
+        Self::Access(event)
+    }
 }
 
 /// runs the desktop event loop, see [`Session::new`] for initialization
@@ -73,9 +84,16 @@ impl<A: Application> Session<A> {
                     return;
                 };
                 let setup = || -> Result<Runner<A>, RunError> {
+                    // the adapter has to exist before the window is first shown
+                    #[cfg(feature = "accesskit")]
+                    let (window, visible) = (window.clone().with_visible(false), window.visible);
                     let window = Arc::new(event_loop.create_window(window)?);
-                    let size = window.inner_size();
                     let proxy = input.inner.clone();
+                    #[cfg(feature = "accesskit")]
+                    let access = Access::new(event_loop, &window, proxy.clone());
+                    #[cfg(feature = "accesskit")]
+                    window.set_visible(visible);
+                    let size = window.inner_size();
                     let wake = proxy.clone();
                     let executor = LocalExecutor::new(move || {
                         let _ = wake.send_event(Event::TasksReady);
@@ -96,6 +114,8 @@ impl<A: Application> Session<A> {
                         stages,
                         tree: Tree::default(),
                         proxy,
+                        #[cfg(feature = "accesskit")]
+                        access,
                         window,
                         ui_scale: 1.0,
                         render_deferred: false,
@@ -184,6 +204,8 @@ struct Runner<A: Application> {
     stages: Stages,
     tree: Tree<A::Context>,
     proxy: WinitEventLoopProxy<Event<A::Input>>,
+    #[cfg(feature = "accesskit")]
+    access: Access,
     window: Arc<Window>,
     ui_scale: f32,
     render_deferred: bool,
@@ -312,6 +334,10 @@ impl<A: Application> Runner<A> {
                 return;
             }
             self.tree.layout(&mut self.context);
+            #[cfg(feature = "accesskit")]
+            if let Some(semantics) = self.tree.semantics() {
+                self.access.update(&semantics, scale);
+            }
             self.context
                 .as_mut()
                 .profiler
@@ -371,6 +397,26 @@ impl<A: Application> ApplicationHandler<Event<A::Input>> for Runner<A> {
                 self.context.as_mut().pending_paste = Some(text);
                 true
             }
+            #[cfg(feature = "accesskit")]
+            Event::Access(event) => match event.window_event {
+                accesskit_winit::WindowEvent::InitialTreeRequested => {
+                    self.access.reset();
+                    self.tree.set_semantics(true);
+                    true
+                }
+                accesskit_winit::WindowEvent::ActionRequested(request) => match access::input(&request) {
+                    Some(input) => {
+                        self.push_input(input);
+                        true
+                    }
+                    None => false,
+                },
+                accesskit_winit::WindowEvent::AccessibilityDeactivated => {
+                    self.access.reset();
+                    self.tree.set_semantics(false);
+                    false
+                }
+            },
         };
         if request_frame {
             self.tree.request_frame();
@@ -382,6 +428,8 @@ impl<A: Application> ApplicationHandler<Event<A::Input>> for Runner<A> {
         if self.window.id() != window_id {
             return;
         }
+        #[cfg(feature = "accesskit")]
+        self.access.process_event(&self.window, &event);
         match event {
             WindowEvent::CloseRequested => {
                 self.context.as_mut().quit = true;
@@ -394,6 +442,8 @@ impl<A: Application> ApplicationHandler<Event<A::Input>> for Runner<A> {
                 }
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                #[cfg(feature = "accesskit")]
+                self.access.reset();
                 self.context
                     .as_mut()
                     .graphics
@@ -555,6 +605,8 @@ impl<A: Application> ApplicationHandler<Event<A::Input>> for Runner<A> {
                             self.ui_scale = scale.clamp(0.5, 4.0);
                             let scale = self.scale();
                             self.context.as_mut().graphics.set_scale(scale);
+                            #[cfg(feature = "accesskit")]
+                            self.access.reset();
                         }
                     }
                     self.push_input(Input::Key(KeyInput {

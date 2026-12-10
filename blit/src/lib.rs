@@ -215,6 +215,24 @@ impl Id {
         slot: 0,
         generation: NonZeroU32::MIN,
     };
+
+    /// the id as a number that [`Self::from_bits`] turns back into it
+    ///
+    /// for handing ids to systems that identify nodes by number, such as assistive technology
+    pub const fn to_bits(self) -> u64 {
+        (self.generation.get() as u64) << 32 | self.slot as u64
+    }
+
+    /// the id [`Self::to_bits`] made `bits` from, none for any other number
+    pub const fn from_bits(bits: u64) -> Option<Self> {
+        match NonZeroU32::new((bits >> 32) as u32) {
+            Some(generation) => Some(Self {
+                slot: bits as u32,
+                generation,
+            }),
+            None => None,
+        }
+    }
 }
 
 /// a space of keys, so keys from unrelated code never meet

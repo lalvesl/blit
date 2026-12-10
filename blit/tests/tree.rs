@@ -520,3 +520,11 @@ fn ids_follow_their_node() {
     assert!(tree.area(a).is_none() && tree.area(b).is_none());
     assert!(![c, d].contains(&a) && ![c, d].contains(&b));
 }
+
+#[test]
+fn ids_round_trip_through_bits() {
+    assert_eq!(Id::from_bits(Id::ROOT.to_bits()), Some(Id::ROOT));
+    assert_eq!(Id::from_bits(0), None);
+    assert_eq!(Id::from_bits(7), None);
+    assert_ne!(Id::ROOT.to_bits(), 0);
+}

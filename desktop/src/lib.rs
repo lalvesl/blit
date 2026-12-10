@@ -11,6 +11,11 @@
 //! - `cpu` renders on the cpu with [`cpu::Backend`]
 //! - `wgpu` renders with wgpu with [`wgpu::Backend`]
 //!
+//! the default `accesskit` feature exposes the semantic tree to screen readers while one is attached.
+//! on linux it pulls in a D-Bus stack (`zbus` and `atspi`, through `accesskit_unix`) that every
+//! build of the crate then compiles; depend on this crate with `default-features = false` to leave
+//! it out
+//!
 //! # custom context
 //!
 //! wrap [`DesktopContext`] in your own struct, implement [`AsMut<DesktopContext<G>>`](AsMut) and
@@ -27,6 +32,8 @@ pub use self::{
     event_loop::{Session, run},
 };
 
+#[cfg(feature = "accesskit")]
+mod access;
 mod clipboard;
 mod context;
 #[cfg(feature = "cpu")]
@@ -117,6 +124,8 @@ impl<T> EventLoopProxy<T> {
             .map_err(|error| match error.0 {
                 event_loop::Event::Input(input) => EventLoopClosed(input),
                 event_loop::Event::TasksReady | event_loop::Event::Paste(_) => unreachable!(),
+                #[cfg(feature = "accesskit")]
+                event_loop::Event::Access(_) => unreachable!(),
             })
     }
 }
