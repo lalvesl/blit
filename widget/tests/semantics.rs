@@ -170,7 +170,7 @@ fn split_dividers_move_by_a_step_when_asked() {
         divider(&harness),
         (
             SemanticState::VERTICAL,
-            Actions::INCREMENT | Actions::DECREMENT | Actions::SET_VALUE,
+            Actions::FOCUS | Actions::INCREMENT | Actions::DECREMENT | Actions::SET_VALUE,
             Some((98.0, 0.0, 176.0)),
             Some(Id::ROOT)
         )
@@ -212,14 +212,14 @@ fn popovers_expand_and_collapse_when_asked() {
     let semantics = harness.tree.semantics().unwrap();
     let node = semantics.get(trigger).unwrap();
     assert_eq!(node.label(), Some("file actions"));
-    assert_eq!(node.actions(), Actions::CLICK | Actions::EXPAND);
+    assert_eq!(node.actions(), Actions::FOCUS | Actions::CLICK | Actions::EXPAND);
     assert_eq!(node.state(), SemanticState::NONE);
     assert!(semantics.nodes().all(|node| node.role() != Role::Menu));
     let expand = harness.act(trigger, Action::Expand);
     step(&mut harness, expand);
     let semantics = harness.tree.semantics().unwrap();
     let node = semantics.get(trigger).unwrap();
-    assert_eq!(node.actions(), Actions::CLICK | Actions::COLLAPSE);
+    assert_eq!(node.actions(), Actions::FOCUS | Actions::CLICK | Actions::COLLAPSE);
     assert_eq!(node.state(), SemanticState::EXPANDED);
     let menu = semantics.nodes().find(|node| node.role() == Role::Menu).unwrap();
     assert_eq!((menu.label(), menu.parent()), (Some("file actions"), Some(Id::ROOT)));
@@ -325,8 +325,8 @@ fn composed_widgets_dump_as_one_tree() {
         "\
 Window [NONE] <NONE> @0,0 200x200
   ScrollArea =0 in 0..300 [VERTICAL] <SET_VALUE | SCROLL_DOWN> @0,0 98x200
-  Splitter =98 in 0..196 [VERTICAL] <INCREMENT | DECREMENT | SET_VALUE> @98,0 4x200
-  Button \"more\" [EXPANDED] <CLICK | COLLAPSE> @102,0 40x10
+  Splitter =98 in 0..196 [VERTICAL] <FOCUS | INCREMENT | DECREMENT | SET_VALUE> @98,0 4x200
+  Button \"more\" [EXPANDED] <FOCUS | CLICK | COLLAPSE> @102,0 40x10
   Dialog \"more\" [NONE] <COLLAPSE> @102,10 30x20
 "
     );

@@ -1,6 +1,7 @@
 use blit::{
-    Actions, Container, Id, InteractCx, Role, Scalar, Scope, SemanticState, Semantics, Sides, StrSource, Ui,
-    input::Input,
+    Actions, Container, FocusGroup, FocusScope, Id, InteractCx, KeyboardEvent, Role, Scalar, Scope, SemanticState,
+    Semantics, Sides, StrSource, Ui,
+    input::{Input, Key, KeyInput},
 };
 
 use crate::{
@@ -65,15 +66,13 @@ impl<'label, T: Scalar> Popover<'_, 'label, T> {
         let content_id = ui.resolve(scope, CONTENT);
         let (press, action, trigger_area) = {
             let mut part = ui.node(trigger_id);
-            (
-                part.interact(interact::press()),
-                part.interact(interact::action()),
-                part.area(),
-            )
+            let press = part.interact(interact::press());
+            part.interact(interact::focus());
+            (press, part.interact(interact::action()), part.area())
         };
         if self.open_on_hover && press.hovered {
             state.open = true;
-        } else if !self.open_on_hover && press.activated {
+        } else if press.activated && (!self.open_on_hover || press.focus_visible) {
             state.open = !state.open;
         } else {
             match action {
@@ -82,6 +81,22 @@ impl<'label, T: Scalar> Popover<'_, 'label, T> {
                 Some(Actions::COLLAPSE) => state.open = false,
                 _ => {}
             }
+        }
+        let open = state.open;
+        // only claims Escape while open, so it still reaches whatever else wants it
+        let escape = ui.interact(interact::keyboard(move |event| {
+            let escape = matches!(
+                event,
+                KeyboardEvent::Key(KeyInput {
+                    key: Key::Escape,
+                    pressed: true,
+                    ..
+                })
+            );
+            (open && escape).then_some(())
+        }));
+        if escape.is_some() && self.close != PopoverClose::Manual {
+            state.open = false;
         }
         // requested while closed too so the opening frame knows where the trigger is
         let areas = [trigger_area, ui.node(content_id).area()];
@@ -135,6 +150,7 @@ impl<'label, T: Scalar> Popover<'_, 'label, T> {
                 scope,
                 trigger_id,
                 open,
+                trap: self.close == PopoverClose::Click && !self.open_on_hover,
                 parent: self.parent,
                 hit: if self.flip {
                     let horizontal = self.x.max(T::ZERO - self.x);
@@ -184,7 +200,8 @@ impl<'a, 'label, C: Context> PopoverTrigger<'a, 'label, C> {
             node.hit(self.hit);
             let mut semantics = Semantics::new(Role::Button)
                 .label(self.next.label)
-                .actions(Actions::CLICK | if open { Actions::COLLAPSE } else { Actions::EXPAND });
+                .actions(Actions::CLICK | Actions::FOCUS | if open { Actions::COLLAPSE } else { Actions::EXPAND })
+                .focusable(true);
             if open {
                 semantics = semantics.state(SemanticState::EXPANDED);
             }
@@ -203,6 +220,8 @@ pub struct PopoverContent<'a, 'label, C: Context> {
     scope: Scope,
     trigger_id: Id,
     open: bool,
+    // whether focus stays inside the content
+    trap: bool,
     parent: Id,
     hit: Sides<C::Scalar>,
     place: absolute::Place<C::Scalar>,
@@ -221,6 +240,12 @@ impl<C: Context> PopoverContent<'_, '_, C> {
             .place(self.trigger_id, self.place)
             .layout(());
         node.parent(self.parent).z_index(1).hit(self.hit);
+        if self.trap {
+            node.focus_scope(FocusScope::Trap);
+        }
+        if self.content_role == Role::Menu {
+            node.focus_group(FocusGroup::Vertical);
+        }
         node.semantics(
             Semantics::new(self.content_role)
                 .label(self.label)

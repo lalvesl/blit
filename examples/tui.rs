@@ -1,10 +1,10 @@
 use std::io;
 
 use blit::{
-    Axis, Constraints, Easing, KeyboardEvent, Scalar, Sides, Size, Tween,
+    Axis, Constraints, Easing, KeyboardEvent, Role, Scalar, Semantics, Sides, Size, Tween,
     input::{Input, Key},
 };
-use blit_demo::{CanvasConfig, CanvasLayout, ITEMS, ItemSizing, ScrollDemo, Transition, board, select};
+use blit_demo::{CanvasConfig, CanvasLayout, ITEMS, ItemSizing, ScrollDemo, Transition, board, pressable, select};
 use blit_tui::{
     Ui,
     color::Color,
@@ -1001,7 +1001,7 @@ fn draw_grip(ui: Ui<'_>, grip: ResizeGrip) {
 }
 
 fn button(mut ui: Ui<'_>, label: &str, selected: bool) -> bool {
-    let press = ui.interact(interact::press());
+    let press = pressable(&mut ui, Semantics::new(Role::Button).label(label));
     draw_button(ui, label, selected, press);
     press.clicked
 }
@@ -1009,6 +1009,8 @@ fn button(mut ui: Ui<'_>, label: &str, selected: bool) -> bool {
 fn draw_button(ui: Ui<'_>, label: impl AsRef<str>, selected: bool, press: interact::press::Response) {
     let block = if press.active {
         Block::new().background(colors::ACCENT_DARK)
+    } else if press.focus_visible {
+        Block::new().background(colors::SURFACE_HIGH)
     } else if selected {
         Block::new().background(colors::SELECTED)
     } else if press.hovered {
@@ -1160,7 +1162,7 @@ fn canvas_item(mut ui: Ui<'_>, index: usize, spec: blit_demo::ItemSpec, config: 
 }
 
 fn split_divider(ui: Ui<'_>, divider: SplitDivider) {
-    let active = divider.hovered || divider.active;
+    let active = divider.hovered || divider.active || divider.focus_visible;
     let mut row = ui.layout(flex::row().align(Align::Center).justify(Justify::Center));
     row.child()
         .insert(Text::new("⠿").color(if active { colors::ACCENT } else { colors::TEXT_DIM }));

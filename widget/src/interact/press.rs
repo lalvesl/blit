@@ -1,14 +1,33 @@
-use blit::{Action, ContactId, ContactSource, InteractCx, Phase, Scalar, input::MouseButton};
+use blit::{
+    Action, ContactId, ContactSource, InteractCx, KeyboardEvent, Phase, Scalar,
+    input::{Key, KeyInput, MouseButton},
+};
 
 use crate::Context;
 
 /// clicks and press feedback
 ///
-/// assistive technology clicking the widget counts as a click without a press
+/// assistive technology clicking the widget counts as a click without a press, and so does Enter or
+/// Space while the widget holds focus. it claims the key then
 ///
 /// touch movement past [`Context::SLOP`] yields to dragging
 #[derive(Clone, Copy, Debug)]
-pub struct Interact;
+pub struct Interact {
+    keyboard: bool,
+}
+
+impl Interact {
+    pub(super) fn new() -> Self {
+        Self { keyboard: true }
+    }
+
+    /// whether Enter and Space click a focused widget, on by default. turn it off for a widget that
+    /// edits text or otherwise uses those keys itself
+    pub fn keyboard(mut self, keyboard: bool) -> Self {
+        self.keyboard = keyboard;
+        self
+    }
+}
 
 /// the response of [`Interact`]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -17,6 +36,10 @@ pub struct Response {
     pub activated: bool,
     pub deactivated: bool,
     pub hovered: bool,
+    /// the widget holds keyboard focus
+    pub focused: bool,
+    /// the widget holds focus that arrived by keyboard, so it draws a focus ring
+    pub focus_visible: bool,
     pub clicked: bool,
     /// the contact for the active press or completed click
     pub contact: Option<ContactId>,
@@ -66,12 +89,28 @@ impl<C: Context> blit::Interact<C> for Interact {
                 contact_id = Some(contact.id);
             }
         }
+        let key = self.keyboard
+            && cx.focused()
+            && matches!(
+                cx.keyboard(),
+                Some(KeyboardEvent::Key(KeyInput {
+                    key: Key::Enter | Key::Character(' '),
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                })) if !(modifiers.control() || modifiers.alt() || modifiers.super_key())
+            );
+        if key {
+            cx.claim_keyboard();
+        }
         Response {
             active,
-            activated: active && !was_active,
+            activated: (active && !was_active) || key,
             deactivated: was_active && !active,
             hovered: cx.hovered(),
-            clicked: clicked || cx.action() == Some(&Action::Click),
+            focused: cx.focused(),
+            focus_visible: cx.focused_visible(),
+            clicked: clicked || key || cx.action() == Some(&Action::Click),
             contact: contact_id,
         }
     }

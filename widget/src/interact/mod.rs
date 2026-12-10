@@ -11,7 +11,7 @@ pub fn action() -> action::Interact {
 }
 
 pub fn press() -> press::Interact {
-    press::Interact
+    press::Interact::new()
 }
 
 pub fn drag() -> drag::Interact {

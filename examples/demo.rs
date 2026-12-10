@@ -1,11 +1,24 @@
-use blit::{Animation, Axis, Easing, Id, Layout, Motion, Scalar, Sides, Size, Spring, Tween, Ui};
+use blit::{
+    Animation, Axis, Easing, FocusGroup, Id, Layout, Motion, Role, Scalar, SemanticState, Semantics, Sides, Size,
+    Spring, Tween, Ui,
+};
 use blit_widget::{
     Context, interact,
     layout::{Align, Justify, Sizing, absolute, absolute::Anchor, flex},
     scroll::ScrollListState,
 };
 
+/// a control reached by Tab that takes focus when pressed and clicks on Enter and Space
+pub fn pressable<C: Context>(ui: &mut Ui<'_, C>, semantics: Semantics<'_>) -> interact::press::Response {
+    ui.semantics(semantics.focusable(true));
+    let press = ui.interact(interact::press());
+    ui.interact(interact::focus());
+    press
+}
+
 /// applies selection changes before building any option's visuals
+///
+/// the options are one Tab stop that the arrow keys move within
 pub fn select<'a, C: Context, T: Copy + PartialEq, D>(
     mut ui: Ui<'_, C>,
     selected: &mut T,
@@ -24,10 +37,17 @@ pub fn select<'a, C: Context, T: Copy + PartialEq, D>(
         }
     }
     let mut group = ui.layout(layout);
+    group.focus_group(FocusGroup::Both);
     for (index, (data, value)) in options.iter().enumerate() {
         let mut ui = group.child().key(items, index).ui();
-        let press = ui.interact(interact::press());
-        render(ui, data, *selected == *value, press);
+        let chosen = *selected == *value;
+        let state = if chosen {
+            SemanticState::SELECTED
+        } else {
+            SemanticState::NONE
+        };
+        let press = pressable(&mut ui, Semantics::new(Role::RadioButton).state(state));
+        render(ui, data, chosen, press);
     }
     clicked
 }
