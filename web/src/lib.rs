@@ -94,7 +94,12 @@ pub enum TextBackend {
 /// a web font, registered with a `FontFace` and used by the [`FontId`](blit_gui::text::FontId) of its index
 pub struct FontSource {
     pub family: String,
+    /// the font file, empty when the font comes from [`FontSource::url`]
     pub data: Vec<u8>,
+    /// a url the browser fetches, decodes and caches itself (woff2 works), used instead of `data` when set
+    pub url: Option<String>,
+    /// draw nothing in this family until it has loaded, for icon fonts whose codepoints the fallback font shows as boxes
+    pub hide_until_loaded: bool,
     /// a `font-weight` descriptor, such as `400` or `100 900` for a variable font
     pub weight: String,
     pub italic: bool,
@@ -105,9 +110,28 @@ impl FontSource {
         Self {
             family: family.into(),
             data: data.into(),
+            url: None,
+            hide_until_loaded: false,
             weight: "normal".into(),
             italic: false,
         }
+    }
+
+    /// a font the browser fetches from `url`, text uses the fallback font until it arrives
+    ///
+    /// a failed fetch keeps the fallback. pair it with a `<link rel="preload" as="font" crossorigin>` to start the
+    /// download before the wasm runs
+    pub fn url(family: impl Into<String>, url: impl Into<String>) -> Self {
+        Self {
+            url: Some(url.into()),
+            ..Self::new(family, Vec::new())
+        }
+    }
+
+    /// whether text in this family draws nothing until the font has loaded, see [`FontSource::hide_until_loaded`]
+    pub fn hide_until_loaded(mut self, hide: bool) -> Self {
+        self.hide_until_loaded = hide;
+        self
     }
 
     pub fn weight(mut self, weight: impl Into<String>) -> Self {

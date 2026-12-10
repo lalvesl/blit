@@ -71,8 +71,8 @@ pub fn run(
             request(&host);
         }
     });
-    for font in config.fonts {
-        register(font, &host, &epoch)?;
+    for (index, font) in config.fonts.into_iter().enumerate() {
+        register(font, index, &host, &epoch)?;
     }
     events::attach(&host);
     preferences::attach(&host);
@@ -90,16 +90,25 @@ pub fn run(
 }
 
 /// loads a font and, once it is ready, measures and draws the text again
-fn register(font: FontSource, host: &Shared, epoch: &Epoch) -> Result<(), JsValue> {
+fn register(font: FontSource, index: usize, host: &Shared, epoch: &Epoch) -> Result<(), JsValue> {
     let descriptors = FontFaceDescriptors::new();
     descriptors.set_weight(&font.weight);
     descriptors.set_style(if font.italic { "italic" } else { "normal" });
-    let data = font.data;
-    let face = FontFace::new_with_u8_array_and_descriptors(&font.family, &data, &descriptors)?;
+    let face = match &font.url {
+        Some(url) => {
+            let source = format!("url(\"{}\")", url.replace(['"', '\\', '\n'], ""));
+            FontFace::new_with_str_and_descriptors(&font.family, &source, &descriptors)?
+        }
+        None => FontFace::new_with_u8_array_and_descriptors(&font.family, &font.data, &descriptors)?,
+    };
+    if font.hide_until_loaded {
+        epoch.hide(index);
+    }
     let document = host.borrow().window.document().ok_or("no document")?;
     document.fonts().add(&face)?;
     let (shared, epoch) = (host.clone(), epoch.clone());
     let loaded = Closure::once(move |_: JsValue| {
+        epoch.reveal(index);
         epoch.advance();
         shared.borrow_mut().request_frame();
         request(&shared);

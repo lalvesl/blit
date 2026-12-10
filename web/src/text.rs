@@ -44,17 +44,39 @@ const WIDTH_LIMIT: usize = 1 << 15;
 /// interned words kept before unused ones are dropped
 const WORD_LIMIT: usize = 1 << 13;
 
-/// invalidates measured text when a font finishes loading
+/// invalidates measured text when a font finishes loading, and knows which families are still hidden
 #[derive(Clone, Default)]
-pub struct Epoch(Rc<Cell<u32>>);
+pub struct Epoch {
+    count: Rc<Cell<u32>>,
+    /// bit `i` set: the family at index `i` is not loaded and must draw nothing yet
+    hidden: Rc<Cell<u64>>,
+}
 
 impl Epoch {
     pub(crate) fn advance(&self) {
-        self.0.set(self.0.get().wrapping_add(1));
+        self.count.set(self.count.get().wrapping_add(1));
     }
 
     fn get(&self) -> u32 {
-        self.0.get()
+        self.count.get()
+    }
+
+    /// draws nothing in the family at `index` until [`Epoch::reveal`], the browser's fallback font has
+    /// no glyphs for an icon font's private use codepoints
+    pub(crate) fn hide(&self, index: usize) {
+        if index < 64 {
+            self.hidden.set(self.hidden.get() | 1 << index);
+        }
+    }
+
+    pub(crate) fn reveal(&self, index: usize) {
+        if index < 64 {
+            self.hidden.set(self.hidden.get() & !(1 << index));
+        }
+    }
+
+    fn is_hidden(&self, index: usize) -> bool {
+        index < 64 && self.hidden.get() & (1 << index) != 0
     }
 }
 
@@ -295,11 +317,17 @@ impl TextSystem for CanvasText {
         }
         // zero is the invalid run
         let id = hasher.finish().max(1);
+        let hidden = self.epoch.is_hidden(face.family);
         self.runs
             .entry(id)
             .and_modify(|run| run.used = true)
             .or_insert_with(|| Run {
-                text: text.into(),
+                // an em space per character keeps the advance of an icon and draws nothing
+                text: if hidden && spans.is_empty() {
+                    text.chars().map(|_| '\u{2003}').collect::<String>().into()
+                } else {
+                    text.into()
+                },
                 size,
                 line_height,
                 face,
