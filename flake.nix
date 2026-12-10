@@ -13,17 +13,27 @@
         "x86_64-linux"
       ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
+      runtimeLibs = pkgs: with pkgs; [
+        fontconfig
+        libxkbcommon
+        wayland
+        libx11
+        libxcursor
+        libxi
+        libxrandr
+        vulkan-loader
+      ];
+      crossTargets = [
+        "aarch64-linux-android"
+        "aarch64-apple-ios"
+        "aarch64-apple-darwin"
+        "x86_64-pc-windows-gnu"
+        "x86_64-pc-windows-msvc"
+      ];
     in {
       devShells = forAllSystems (system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
-          crossTargets = [
-            "aarch64-linux-android"
-            "aarch64-apple-ios"
-            "aarch64-apple-darwin"
-            "x86_64-pc-windows-gnu"
-            "x86_64-pc-windows-msvc"
-          ];
           hostToolchain = fenix.packages.${system}.combine [
             (fenix.packages.${system}.complete.withComponents [
               "cargo"
@@ -62,20 +72,37 @@
             BLIT_TEST_EMOJI_FONT = "${pkgs.noto-fonts-color-emoji}/share/fonts/noto/NotoColorEmoji.ttf";
           } // pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
             VK_ADD_DRIVER_FILES = "${pkgs.mesa}/share/vulkan/icd.d";
-            LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (with pkgs; [
-              fontconfig
-              libxkbcommon
-              wayland
-              libx11
-              libxcursor
-              libxi
-              libxrandr
-              vulkan-loader
-            ]);
+            LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (runtimeLibs pkgs);
           });
         in {
           default = shell hostToolchain;
           cross = shell crossToolchain;
         });
+
+      # on-demand integration tests, see rfcs/0016-nix-test-apps.md
+      apps.x86_64-linux =
+        let
+          system = "x86_64-linux";
+          pkgs = nixpkgs.legacyPackages.${system};
+          # the sdk licence is accepted for these apps only, nothing else uses this instance
+          androidPkgs = import nixpkgs {
+            inherit system;
+            config.android_sdk.accept_license = true;
+            config.allowUnfree = true;
+          };
+          fenixPkgs = fenix.packages.${system};
+          hostToolchain = fenixPkgs.combine [
+            (fenixPkgs.complete.withComponents [ "cargo" "clippy" "rust-src" "rustc" "rustfmt" ])
+            fenixPkgs.targets.wasm32-unknown-unknown.latest.rust-std
+          ];
+        in import ./nix/apps.nix {
+          inherit pkgs androidPkgs hostToolchain;
+          androidToolchain = fenixPkgs.combine [
+            hostToolchain
+            fenixPkgs.targets.aarch64-linux-android.latest.rust-std
+            fenixPkgs.targets.x86_64-linux-android.latest.rust-std
+          ];
+          runtimeLibs = runtimeLibs pkgs;
+        };
     };
 }

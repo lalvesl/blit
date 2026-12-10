@@ -33,6 +33,26 @@ nix develop --command web/build.sh
 cd web/dist && python3 -m http.server 8791 --bind 127.0.0.1
 ```
 
+## testing
+
+the cheap gate (clippy with `-D warnings`, `cargo test --workspace`, wasm32 clippy of `blit-web`):
+
+```sh
+nix run .#test
+```
+
+the expensive checks run the real thing and look at its pixels, they are on demand and not part of any CI:
+
+```sh
+nix run .#test-wasm     # web example in headless chromium, clicks a button
+nix run .#test-x11      # desktop demo under Xvfb
+nix run .#test-wayland  # desktop demo under headless sway
+nix run .#build-android # APK of examples/android
+nix run .#test-android  # the APK in a headless emulator, needs a 3 GB sdk and /dev/kvm
+```
+
+each one writes screenshots and logs to `target/test-apps/<name>/` and exits non-zero on failure, see [rfc 0016](rfcs/0016-nix-test-apps.md).
+
 ## example
 
 each frame, blit:
