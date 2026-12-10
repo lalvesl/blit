@@ -9,6 +9,7 @@ use crate::{
     host::{Host, Shared, request},
     ime::Ime,
     mirror::Mirror,
+    preferences,
     text::{CanvasText, Epoch},
 };
 
@@ -65,6 +66,7 @@ pub fn run(
         register(font, &host, &epoch)?;
     }
     events::attach(&host);
+    preferences::attach(&host);
     match config.accessibility {
         Accessibility::Off => {}
         Accessibility::OnDemand => {

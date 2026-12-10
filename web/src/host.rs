@@ -40,6 +40,8 @@ pub struct Host {
     ratio: f32,
     /// the text scale the text system was given
     text_scale: f32,
+    /// the media queries behind the preferences, which stop notifying when dropped
+    pub queries: Vec<web_sys::MediaQueryList>,
     /// physical pixels per css pixel
     pub pixels_per_css: f64,
     /// the canvas size in device pixels as the resize observer last reported it
@@ -101,6 +103,7 @@ impl Host {
             scale: 1.0,
             ratio: 1.0,
             text_scale: 1.0,
+            queries: Vec::new(),
             pixels_per_css: 1.0,
             device_size: None,
             modifiers: Modifiers::NONE,
