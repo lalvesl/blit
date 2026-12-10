@@ -9,7 +9,7 @@ autoexamples = false
 [features]
 default = ["cpu"]
 cpu = ["blit-desktop/cpu", "dep:blit-cpu"]
-wgpu = ["blit-desktop/wgpu", "dep:blit-wgpu", "dep:wgpu", "dep:bytemuck"]
+wgpu = ["blit-desktop/wgpu", "dep:blit-wgpu", "dep:wgpu", "dep:bytemuck", "dep:winit", "dep:pollster"]
 
 [lib]
 path = "demo.rs"
@@ -27,6 +27,8 @@ blit-cpu = { path = "../gui/cpu", optional = true }
 blit-wgpu = { workspace = true, optional = true }
 wgpu = { workspace = true, optional = true }
 bytemuck = { version = "1", features = ["derive"], optional = true }
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06"], optional = true }
+pollster = { workspace = true, optional = true }
 blit-text-parley.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
@@ -62,6 +64,11 @@ path = "tui.rs"
 [[example]]
 name = "readme"
 path = "readme.rs"
+
+[[example]]
+name = "wgpu-embed"
+path = "wgpu_embed.rs"
+required-features = ["wgpu"]
 
 [lints]
 workspace = true

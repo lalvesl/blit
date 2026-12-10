@@ -599,7 +599,7 @@ impl Renderer {
 
     /// renders one frame into `target`
     pub fn render(&mut self, target: &wgpu::Texture) {
-        self.render_frame(target, None);
+        self.render_target(target, None);
     }
 
     /// renders one frame into `target` and records GPU pass durations when supported
@@ -607,18 +607,65 @@ impl Renderer {
         if let Some(timestamps) = &mut self.timestamps {
             timestamps.poll(&self.device, &self.queue, profiler, stage);
         }
-        self.render_frame(target, profiler.active_frame());
+        self.render_target(target, profiler.active_frame());
     }
 
-    fn render_frame(&mut self, target: &wgpu::Texture, frame: Option<FrameId>) {
+    fn render_target(&mut self, target: &wgpu::Texture, frame: Option<FrameId>) {
+        let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("blit gpu frame"),
+        });
+        let mut timing = frame.and_then(|frame| self.timestamps.as_ref()?.acquire(frame));
+        self.record_frame(&mut encoder, &view, timing.as_mut());
+        if let (Some(timing), Some(timestamps)) = (&timing, &self.timestamps) {
+            timestamps.resolve(&mut encoder, timing);
+        }
+        self.queue.submit([encoder.finish()]);
+        if let (Some(timing), Some(timestamps)) = (timing, &mut self.timestamps) {
+            timestamps.submit(timing);
+        }
+    }
+
+    /// records one frame into `encoder`, drawing to `view`, and leaves submission to the caller
+    ///
+    /// `view` must be a single mip, single layer render attachment covering its whole texture;
+    /// the frame size is that texture's size. The renderer format is linear (not sRGB), so
+    /// engines should render into an `Rgba8Unorm` texture and composite it onto their surface
+    /// as an image, which also puts the UI on 3D surfaces. Drawing straight into an sRGB
+    /// surface would apply gamma twice
+    ///
+    /// the format check compares the renderer format with the format of the view's texture,
+    /// because wgpu does not expose a view's own format. A linear view of an sRGB texture is
+    /// therefore rejected although it would be valid, and an sRGB view of a linear texture is
+    /// accepted
+    ///
+    /// uploads (glyph atlas, images, draw data) go through `queue.write_*`, which wgpu applies
+    /// before the next `queue.submit`, so the caller's submit sees them. Effect copies use
+    /// renderer owned textures, so only the view is needed. GPU pass timestamps are not
+    /// recorded; use `render_profiled` for them
+    ///
+    /// # Contract
+    ///
+    /// submit the encoder before the next `render_into` or `render`. The frame buffers are
+    /// rewritten by the next frame, so two unsubmitted encoders would both see the second
+    /// frame's data. Nothing detects this: the failure is silent
+    pub fn render_into(&mut self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
+        self.record_frame(encoder, view, None);
+    }
+
+    fn record_frame(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        output: &wgpu::TextureView,
+        mut timestamps: Option<&mut timestamp::ActivePass>,
+    ) {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             assert_eq!(
-                target.format(),
+                output.texture().format(),
                 self.format,
                 "GPU target format differs from renderer format"
             );
-            let width = target.width();
-            let height = target.height();
+            let (width, height) = (output.texture().width(), output.texture().height());
             let display_list = std::mem::take(&mut self.list);
             let replays = std::mem::take(&mut self.replays);
             self.instances.clear();
@@ -753,14 +800,9 @@ impl Renderer {
             if effects {
                 self.effects(frame_size);
             }
-            let output = target.create_view(&wgpu::TextureViewDescriptor::default());
             let effect = effects.then(|| self.effects.as_ref().unwrap());
-            let view = effect.map_or(&output, |effect| &effect.view);
-            let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("blit gpu frame"),
-            });
-            let mut active_timestamps = frame.and_then(|frame| self.timestamps.as_ref()?.acquire(frame));
-            let timestamp_writes = active_timestamps.as_mut().and_then(timestamp::ActivePass::next);
+            let view = effect.map_or(output, |effect| &effect.view);
+            let timestamp_writes = timestamps.as_deref_mut().and_then(timestamp::ActivePass::next);
             let pass = encoder
                 .begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("blit gpu frame"),
@@ -785,7 +827,7 @@ impl Renderer {
                 encoder,
                 view,
                 binding: &self.bind_group,
-                timestamps: active_timestamps,
+                timestamps,
             };
             for batches in self
                 .batches
@@ -855,11 +897,11 @@ impl Renderer {
             }
             if let Some(effect) = effect {
                 context.pass = None;
-                let timestamp_writes = context.timestamps.as_mut().and_then(timestamp::ActivePass::next);
+                let timestamp_writes = context.timestamps.as_deref_mut().and_then(timestamp::ActivePass::next);
                 let mut pass = context.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("blit gpu present"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &output,
+                        view: output,
                         depth_slice: None,
                         resolve_target: None,
                         ops: wgpu::Operations {
@@ -875,14 +917,6 @@ impl Renderer {
                 pass.draw(0..4, 0..1);
             }
             context.pass = None;
-            let timing = context.timestamps.take();
-            if let (Some(timing), Some(timestamps)) = (&timing, &self.timestamps) {
-                timestamps.resolve(&mut context.encoder, timing);
-            }
-            self.queue.submit([context.encoder.finish()]);
-            if let (Some(timing), Some(timestamps)) = (timing, &mut self.timestamps) {
-                timestamps.submit(timing);
-            }
             self.glyphs.end_frame();
             self.list = display_list;
             self.replays = replays;

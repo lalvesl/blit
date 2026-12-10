@@ -160,10 +160,10 @@ pub struct RenderContext<'a> {
     pub size: [u32; 2],
     // the active pass must drop before its encoder
     pub(super) pass: Option<wgpu::RenderPass<'static>>,
-    pub(super) encoder: wgpu::CommandEncoder,
+    pub(super) encoder: &'a mut wgpu::CommandEncoder,
     pub(super) view: &'a wgpu::TextureView,
     pub(super) binding: &'a wgpu::BindGroup,
-    pub(super) timestamps: Option<ActivePass>,
+    pub(super) timestamps: Option<&'a mut ActivePass>,
 }
 
 impl RenderContext<'_> {
@@ -172,7 +172,7 @@ impl RenderContext<'_> {
     /// the static lifetime is wgpu encoder tracking and does not extend borrowed user data
     pub fn pass(&mut self) -> &mut wgpu::RenderPass<'static> {
         let pass = self.pass.get_or_insert_with(|| {
-            let timestamp_writes = self.timestamps.as_mut().and_then(ActivePass::next);
+            let timestamp_writes = self.timestamps.as_deref_mut().and_then(ActivePass::next);
             self.encoder
                 .begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("blit gpu output"),
@@ -204,7 +204,7 @@ impl RenderContext<'_> {
     /// ends output before encoding copies or additional passes
     pub fn encoder(&mut self) -> &mut wgpu::CommandEncoder {
         self.pass = None;
-        &mut self.encoder
+        self.encoder
     }
 }
 
