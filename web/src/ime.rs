@@ -4,9 +4,12 @@
 //! a focused blit text input reports itself through [`Tree::text_input`](blit::Tree::text_input)
 //! and a hidden `<textarea>`, or an `<input type=password>` for a password, takes focus at the caret
 
-use blit::input::{InputMode, TextInputRequest};
+use blit::{
+    FormField,
+    input::{InputMode, TextInputRequest},
+};
 use wasm_bindgen::JsCast;
-use web_sys::{HtmlCanvasElement, HtmlElement, HtmlInputElement, HtmlTextAreaElement};
+use web_sys::{FocusOptions, HtmlCanvasElement, HtmlElement, HtmlInputElement, HtmlTextAreaElement};
 
 const STYLE: &str = "position:fixed;left:0;top:0;width:1px;height:1px;margin:0;padding:0;border:0;opacity:0;\
     pointer-events:none;resize:none;overflow:hidden;z-index:-1;font-size:16px;caret-color:transparent;";
@@ -14,6 +17,8 @@ const STYLE: &str = "position:fixed;left:0;top:0;width:1px;height:1px;margin:0;p
 pub struct Ime {
     text: HtmlTextAreaElement,
     secret: HtmlInputElement,
+    /// the control of a form field that holds the focus instead of the hidden fields
+    form: Option<HtmlElement>,
     /// the field holds focus because a text input does
     pub active: bool,
     /// an input method is composing, so the field's text is not ours to replace
@@ -72,6 +77,7 @@ impl Ime {
         Ok(Self {
             text,
             secret,
+            form: None,
             active: false,
             composing: false,
             id: None,
@@ -90,8 +96,15 @@ impl Ime {
         self.secret.set_value("");
     }
 
+    /// the field whose input method is composing
+    pub fn composing_field(&self) -> Option<blit::Id> {
+        if self.composing { self.id } else { None }
+    }
+
     fn current(&self) -> HtmlElement {
-        if self.password {
+        if let Some(form) = &self.form {
+            form.clone()
+        } else if self.password {
             self.secret.clone().into()
         } else {
             self.text.clone().into()
@@ -99,7 +112,9 @@ impl Ime {
     }
 
     fn value(&self) -> String {
-        if self.password {
+        if let Some(form) = &self.form {
+            form_value(form)
+        } else if self.password {
             self.secret.value()
         } else {
             self.text.value()
@@ -107,7 +122,9 @@ impl Ime {
     }
 
     fn selection(&self) -> (Option<u32>, Option<u32>) {
-        let range = if self.password {
+        let range = if let Some(form) = &self.form {
+            form_selection(form)
+        } else if self.password {
             (self.secret.selection_start(), self.secret.selection_end())
         } else {
             (self.text.selection_start(), self.text.selection_end())
@@ -116,7 +133,16 @@ impl Ime {
     }
 
     /// follows the build's text input request, `physical` converts logical pixels to css pixels
-    pub fn apply(&mut self, request: Option<&TextInputRequest<f32>>, canvas: &HtmlCanvasElement, physical: f64) {
+    ///
+    /// a field with a control of its own in the form layer passes it as `form`, with the field's value and
+    /// selection. that control takes the focus where it already is, and the form layer owns its text and place
+    pub fn apply(
+        &mut self,
+        request: Option<&TextInputRequest<f32>>,
+        canvas: &HtmlCanvasElement,
+        physical: f64,
+        form: Option<(&HtmlElement, &FormField)>,
+    ) {
         let Some(request) = request else {
             if self.active {
                 self.active = false;
@@ -127,36 +153,51 @@ impl Ime {
             }
             return;
         };
-        if self.active && self.password != request.password {
-            // the other kind of field takes over, so the first releases focus without refocusing the canvas
-            self.clear();
+        let target = form.map(|(element, _)| element.clone());
+        let switching = self.form != target || (target.is_none() && self.password != request.password);
+        if self.active && switching {
+            // another control takes over, so the first releases focus without refocusing the canvas
+            if self.form.is_none() {
+                self.clear();
+            }
             let _ = self.current().blur();
             self.active = false;
+            self.composing = false;
         }
+        self.form = target;
         self.password = request.password;
         let element = self.current();
-        if self.mode != Some(request.mode) {
+        // a form field already sits over its drawn field, and its type picks the keyboard
+        if self.form.is_none() && self.mode != Some(request.mode) {
             self.mode = Some(request.mode);
             let _ = self.text.set_attribute("inputmode", mode_name(request.mode));
             let _ = self.secret.set_attribute("inputmode", mode_name(request.mode));
         }
-        let rect = canvas.get_bounding_client_rect();
-        let style = element.style();
-        let _ = style.set_property(
-            "left",
-            &format!("{}px", rect.left() + f64::from(request.caret.x) * physical),
-        );
-        let _ = style.set_property(
-            "top",
-            &format!("{}px", rect.top() + f64::from(request.caret.y) * physical),
-        );
-        let _ = style.set_property(
-            "height",
-            &format!("{}px", (f64::from(request.caret.height) * physical).max(1.0)),
-        );
+        if self.form.is_none() {
+            let rect = canvas.get_bounding_client_rect();
+            let style = element.style();
+            let _ = style.set_property(
+                "left",
+                &format!("{}px", rect.left() + f64::from(request.caret.x) * physical),
+            );
+            let _ = style.set_property(
+                "top",
+                &format!("{}px", rect.top() + f64::from(request.caret.y) * physical),
+            );
+            let _ = style.set_property(
+                "height",
+                &format!("{}px", (f64::from(request.caret.height) * physical).max(1.0)),
+            );
+        }
         if !self.active {
             self.active = true;
-            let _ = element.focus();
+            if self.form.is_some() {
+                let options = FocusOptions::new();
+                options.set_prevent_scroll(true);
+                let _ = element.focus_with_options(&options);
+            } else {
+                let _ = element.focus();
+            }
         }
         // a different input starts from its own text, a composing one keeps the text the browser holds
         let changed = self.id != Some(request.id);
@@ -167,21 +208,62 @@ impl Ime {
         if self.composing {
             return;
         }
-        if changed || self.value() != request.value {
+        // the secret of a password is only known to a form field, which the form layer wrote into its control
+        let (value, selection) = match form {
+            Some((_, field)) => (field.value.as_str(), field.selection),
+            None => (request.value.as_str(), request.selection),
+        };
+        if self.form.is_none() && (changed || self.value() != value) {
             if self.password {
-                self.secret.set_value(&request.value);
+                self.secret.set_value(value);
             } else {
-                self.text.set_value(&request.value);
+                self.text.set_value(value);
             }
         }
-        let start = utf16(&request.value, request.selection.0);
-        let end = utf16(&request.value, request.selection.1);
+        let start = utf16(value, selection.0);
+        let end = utf16(value, selection.1);
         if self.selection() != (Some(start), Some(end)) {
-            let _ = if self.password {
-                self.secret.set_selection_range(start, end)
-            } else {
-                self.text.set_selection_range(start, end)
+            let _ = match &self.form {
+                Some(form) => form_set_selection(form, start, end),
+                None if self.password => self.secret.set_selection_range(start, end),
+                None => self.text.set_selection_range(start, end),
             };
         }
+    }
+}
+
+fn form_value(element: &HtmlElement) -> String {
+    if let Some(input) = element.dyn_ref::<HtmlInputElement>() {
+        input.value()
+    } else if let Some(area) = element.dyn_ref::<HtmlTextAreaElement>() {
+        area.value()
+    } else {
+        String::new()
+    }
+}
+
+fn form_selection(
+    element: &HtmlElement,
+) -> (
+    Result<Option<u32>, wasm_bindgen::JsValue>,
+    Result<Option<u32>, wasm_bindgen::JsValue>,
+) {
+    if let Some(input) = element.dyn_ref::<HtmlInputElement>() {
+        (input.selection_start(), input.selection_end())
+    } else if let Some(area) = element.dyn_ref::<HtmlTextAreaElement>() {
+        (area.selection_start(), area.selection_end())
+    } else {
+        (Ok(None), Ok(None))
+    }
+}
+
+fn form_set_selection(element: &HtmlElement, start: u32, end: u32) -> Result<(), wasm_bindgen::JsValue> {
+    if let Some(input) = element.dyn_ref::<HtmlInputElement>() {
+        // a control of a type that has no selection, such as email in some browsers, throws
+        input.set_selection_range(start, end)
+    } else if let Some(area) = element.dyn_ref::<HtmlTextAreaElement>() {
+        area.set_selection_range(start, end)
+    } else {
+        Ok(())
     }
 }

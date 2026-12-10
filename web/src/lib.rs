@@ -26,6 +26,14 @@
 //! and a password uses an `<input type=password>` that is never given its text. input method composition
 //! reaches the input as `Input::Composition`
 //!
+//! # forms
+//!
+//! a text input that carries `blit::FormMeta` (the `form` setter of the text input widget) gets a real
+//! `<input>` or `<textarea>` inside a real `<form>`, one form per group, laid over the drawn field and transparent.
+//! browsers see a form with names, `autocomplete` tokens and types, so autofill, password managers and the platform
+//! keyboard work, and what a browser fills reaches the field as `Action::SetText`. the app submits a group with
+//! `Ui::submit_form`, which submits the form for real so that a password manager offers to save. see RFC 0017
+//!
 //! # clipboard
 //!
 //! copying writes `navigator.clipboard`, pasting reads the `paste` event, so both need a user gesture
@@ -45,6 +53,7 @@
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
 mod access;
+mod formsync;
 mod context;
 mod keys;
 mod layout;
@@ -57,6 +66,8 @@ pub use self::context::WebContext;
 mod clipboard;
 #[cfg(target_arch = "wasm32")]
 mod events;
+#[cfg(target_arch = "wasm32")]
+mod forms;
 #[cfg(target_arch = "wasm32")]
 mod host;
 #[cfg(target_arch = "wasm32")]

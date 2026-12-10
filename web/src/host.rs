@@ -18,6 +18,7 @@ use web_time::Instant;
 
 use crate::{
     context::{Pixel, WebContext},
+    forms::Forms,
     ime::Ime,
     mirror::Mirror,
     wheel::WheelLatch,
@@ -32,6 +33,7 @@ pub struct Host {
     pub window: Window,
     surface: CanvasRenderingContext2d,
     pub ime: Ime,
+    pub forms: Forms,
     pub mirror: Mirror,
     started_at: Instant,
     background: Pixel,
@@ -63,6 +65,8 @@ pub struct Host {
     rgba: Vec<u8>,
     /// the host itself, for event handlers that wake it
     pub shared: Weak<RefCell<Host>>,
+    /// forms the app submitted, which wait for the controls to hold the frame's text
+    submits: Vec<String>,
 }
 
 pub type Shared = Rc<RefCell<Host>>;
@@ -84,6 +88,7 @@ impl Host {
         window: Window,
         surface: CanvasRenderingContext2d,
         ime: Ime,
+        forms: Forms,
         mirror: Mirror,
         background: blit_gui::color::Color,
     ) -> Self {
@@ -100,6 +105,7 @@ impl Host {
             window,
             surface,
             ime,
+            forms,
             mirror,
             started_at: Instant::now(),
             background: Pixel::from_rgb(background.red, background.green, background.blue),
@@ -119,6 +125,7 @@ impl Host {
             key_handled: false,
             rgba: Vec::new(),
             shared: Weak::new(),
+            submits: Vec::new(),
         }
     }
 
@@ -259,6 +266,21 @@ impl Host {
             self.set_accessibility(enabled);
         }
         self.update_mirror();
+        for form in self.tree.form_submits() {
+            if !self.submits.contains(form) {
+                self.submits.push(form.clone());
+            }
+        }
+    }
+
+    /// hands blit what the browser put into form controls by itself, such as an autofill
+    pub fn take_form_changes(&mut self) {
+        for (node, text) in self.forms.changes(self.ime.composing_field()) {
+            self.push_input(Input::Action {
+                node,
+                action: blit::Action::SetText(text),
+            });
+        }
     }
 
     /// turns collection of the semantic tree and the dom mirror on or off
@@ -266,6 +288,7 @@ impl Host {
         self.context.accessibility = enabled;
         self.tree.set_semantics(enabled);
         self.mirror.set_active(enabled, &self.canvas);
+        self.forms.set_hidden(enabled);
         // the tree describes itself on the next build
         self.tree.request_frame();
     }
@@ -292,6 +315,11 @@ impl Host {
             self.tree.request_frame();
         }
         self.mirror.place(&self.canvas);
+        self.forms.place(&self.canvas);
+        if self.forms.watch > 0 {
+            self.forms.watch -= 1;
+            self.take_form_changes();
+        }
         let time = self.started_at.elapsed();
         let timer_due = self.tree.next_timer_deadline().is_some_and(|deadline| time >= deadline);
         if self.inputs.is_empty() && !self.tree.has_pending_redraw() && !timer_due && !self.paste_ready() {
@@ -333,13 +361,26 @@ impl Host {
         self.context.renderer.render(1);
         self.present();
         let physical = f64::from(self.scale) / self.pixels_per_css;
+        self.forms.update(&self.tree, physical, self.ime.composing_field());
+        for form in std::mem::take(&mut self.submits) {
+            self.forms.submit(&form);
+        }
         // a node with a real input takes the keyboard and input method itself, the field would take the focus from it
         let request = if self.mirror.input_has_focus() {
             None
         } else {
             self.tree.text_input()
         };
-        self.ime.apply(request, &self.canvas, physical);
+        let form = request.and_then(|request| {
+            let view = self.tree.form_fields().find(|view| view.field.id == request.id)?;
+            Some((self.forms.element(request.id)?, view.field))
+        });
+        self.ime.apply(
+            request,
+            &self.canvas,
+            physical,
+            form.as_ref().map(|(element, field)| (element, *field)),
+        );
     }
 
     /// copies the union of the damaged rectangles into the canvas
@@ -383,7 +424,7 @@ impl Host {
     /// when the next frame is due, like the desktop `about_to_wait`
     fn wake(&self) -> Wake {
         let now = self.started_at.elapsed();
-        if self.tree.has_pending_redraw() || !self.inputs.is_empty() || self.paste_ready() {
+        if self.tree.has_pending_redraw() || !self.inputs.is_empty() || self.paste_ready() || self.forms.watch > 0 {
             return Wake::Now;
         }
         match self.tree.next_timer_deadline() {

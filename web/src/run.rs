@@ -6,6 +6,7 @@ use web_sys::{CanvasRenderingContext2d, FontFace, FontFaceDescriptors, HtmlCanva
 
 use crate::{
     Accessibility, FontSource, TextBackend, WebConfig, WebContext, events,
+    forms::Forms,
     host::{Host, Shared, request},
     ime::Ime,
     mirror::Mirror,
@@ -46,6 +47,7 @@ pub fn run(
         TextBackend::Custom(text) => text,
     };
     let ime = Ime::new(&canvas)?;
+    let forms = Forms::new(&canvas)?;
     let mirror = Mirror::new(&canvas)?;
     let host: Shared = Rc::new(RefCell::new(Host::new(
         {
@@ -58,6 +60,7 @@ pub fn run(
         window,
         surface,
         ime,
+        forms,
         mirror,
         config.background,
     )));

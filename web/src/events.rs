@@ -8,6 +8,7 @@ use wasm_bindgen::{JsCast, prelude::*};
 use web_sys::{AddEventListenerOptions, Event, EventTarget, MouseEvent};
 
 use crate::{
+    forms,
     host::{Host, Shared, frame, request},
     keys, mirror,
 };
@@ -99,8 +100,12 @@ pub fn attach(host: &Shared) {
     keyboard(host, &window);
     mirror::attach(host);
     for field in &fields {
-        text(host, field);
+        text(host, field, "blur");
     }
+    // the controls of form fields take text, composition and soft keyboard edits like the hidden fields do
+    let controls = host.borrow().forms.container();
+    text(host, &controls, "focusout");
+    forms::attach(host);
     listen::<web_sys::ClipboardEvent>(&document, "paste", host, |host, event| {
         if let Some(data) = event.clipboard_data()
             && let Ok(text) = data.get_data("text")
@@ -351,8 +356,9 @@ fn keyboard(host: &Shared, window: &web_sys::Window) {
     }
 }
 
-/// text, composition and soft keyboard edits arrive at the hidden text area
-fn text(host: &Shared, textarea: &web_sys::HtmlElement) {
+/// text, composition and soft keyboard edits arrive at the hidden text area, or at a form field's control, `release` is
+/// the event that says it lost the focus
+fn text(host: &Shared, textarea: &web_sys::HtmlElement, release: &str) {
     listen::<web_sys::InputEvent>(textarea, "beforeinput", host, |host, event| {
         if event.is_composing() {
             return;
@@ -406,5 +412,5 @@ fn text(host: &Shared, textarea: &web_sys::HtmlElement) {
             host.push_text(&data);
         }
     });
-    listen::<Event>(textarea, "blur", host, |host, _| host.ime.active = false);
+    listen::<Event>(textarea, release, host, |host, _| host.ime.active = false);
 }

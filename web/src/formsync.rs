@@ -1,0 +1,327 @@
+//! the rules of the form layer that need no browser: which attributes a field gets, where its
+//! element sits, and which side of a value change wins
+//!
+//! see [`crate::forms`] for the dom that applies them
+
+use std::collections::HashMap;
+
+use blit::{FieldType, FormMeta, Id, Rect, input::InputMode};
+
+/// the `type` attribute, a number is a text control because the value of a number control hides input such as `1.`
+/// and `-` while it is typed, which would erase it from blit's state
+pub fn type_attribute(field_type: FieldType) -> &'static str {
+    match field_type {
+        FieldType::Number => "text",
+        other => other.name(),
+    }
+}
+
+fn mode_name(mode: InputMode) -> Option<&'static str> {
+    match mode {
+        // the keyboard of the `type` stands, an explicit `text` would replace the email or tel layout
+        InputMode::Text => None,
+        InputMode::Decimal => Some("decimal"),
+        InputMode::Numeric => Some("numeric"),
+        InputMode::Telephone => Some("tel"),
+        InputMode::Email => Some("email"),
+        InputMode::Url => Some("url"),
+        InputMode::Search => Some("search"),
+    }
+}
+
+/// the attributes of a form control, `None` removes one
+///
+/// `multiline` picks a `<textarea>`, which has no `type`
+pub fn attributes(meta: &FormMeta, multiline: bool) -> Vec<(&'static str, Option<String>)> {
+    let some = |text: &str| (!text.is_empty()).then(|| text.to_owned());
+    let flag = |on: bool| on.then(String::new);
+    let mut attributes = vec![
+        ("name", some(&meta.name)),
+        ("autocomplete", some(&meta.autocomplete)),
+        ("required", flag(meta.required)),
+        ("minlength", meta.min_length.map(|length| length.to_string())),
+        ("maxlength", meta.max_length.map(|length| length.to_string())),
+        ("enterkeyhint", meta.enter_key_hint.map(|hint| hint.name().to_owned())),
+        ("aria-label", some(&meta.label)),
+        ("aria-invalid", meta.invalid.then(|| "true".to_owned())),
+        ("inputmode", mode_name(meta.input_mode).map(str::to_owned)),
+    ];
+    if !multiline {
+        attributes.push(("type", Some(type_attribute(meta.field_type).to_owned())));
+    }
+    attributes
+}
+
+/// where a control sits in the container that follows the canvas, in css pixels
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Placement {
+    pub left: f64,
+    pub top: f64,
+    pub width: f64,
+    pub height: f64,
+    /// `clip-path: inset(top right bottom left)` in css pixels, the part the layout clips away
+    pub inset: Option<[f64; 4]>,
+}
+
+/// `factor` is css pixels per logical pixel
+///
+/// a field clipped away entirely is clipped by its inset rather than hidden, a browser fills only fields it counts
+/// as visible so the form keeps working while a field is scrolled out
+pub fn place(bounds: Rect<f32>, clip: Rect<f32>, factor: f64) -> Placement {
+    let to_css = |value: f32| f64::from(value) * factor;
+    let (width, height) = (to_css(bounds.width).max(1.0), to_css(bounds.height).max(1.0));
+    let inset = match bounds.intersection(clip) {
+        Some(shown) if shown == bounds => None,
+        Some(shown) => Some([
+            to_css(shown.y - bounds.y),
+            to_css(bounds.x + bounds.width - shown.x - shown.width),
+            to_css(bounds.y + bounds.height - shown.y - shown.height),
+            to_css(shown.x - bounds.x),
+        ]),
+        None => Some([height / 2.0, width / 2.0, height / 2.0, width / 2.0]),
+    };
+    Placement {
+        left: to_css(bounds.x),
+        top: to_css(bounds.y),
+        width,
+        height,
+        inset,
+    }
+}
+
+#[derive(Debug, Default)]
+struct Seen {
+    /// the value blit last had, or was told to have
+    blit: String,
+    /// the value the control last had, or was written
+    dom: String,
+}
+
+/// decides which side of a value change wins, so autofill reaches blit and blit's edits reach the control
+/// without either overwriting the other
+#[derive(Debug, Default)]
+pub struct ValueSync {
+    seen: HashMap<Id, Seen>,
+}
+
+impl ValueSync {
+    /// a control exists for `id` holding `dom`, which is what blit has too
+    pub fn created(&mut self, id: Id, dom: &str) {
+        self.seen.insert(
+            id,
+            Seen {
+                blit: dom.to_owned(),
+                dom: dom.to_owned(),
+            },
+        );
+    }
+
+    pub fn forget(&mut self, id: Id) {
+        self.seen.remove(&id);
+    }
+
+    /// whether the control must be written `blit`, the value of the field in this build
+    ///
+    /// a composition owns the control's text until it ends, a change blit made meanwhile is kept for after
+    pub fn blit_changed(&mut self, id: Id, blit: &str, composing: bool) -> bool {
+        let Some(seen) = self.seen.get_mut(&id) else {
+            return false;
+        };
+        if composing || seen.blit == blit {
+            return false;
+        }
+        seen.blit = blit.to_owned();
+        true
+    }
+
+    /// the control was written, `read` is what it holds now, which a control may normalise
+    pub fn wrote(&mut self, id: Id, read: &str) {
+        if let Some(seen) = self.seen.get_mut(&id) {
+            seen.dom = read.to_owned();
+        }
+    }
+
+    /// the text blit takes when the control holds `dom` now, `None` when nothing came from the browser
+    ///
+    /// an autofill, a password manager or a drop changes a control without blit's help. a composing control is left
+    /// alone, its text reaches blit when the composition ends
+    pub fn dom_changed(&mut self, id: Id, dom: &str, composing: bool) -> Option<String> {
+        let seen = self.seen.get_mut(&id)?;
+        if composing || seen.dom == dom {
+            return None;
+        }
+        seen.dom = dom.to_owned();
+        if seen.blit == dom {
+            return None;
+        }
+        // blit gets it with this build and has no need of writing it back
+        seen.blit = dom.to_owned();
+        Some(dom.to_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use blit::EnterKeyHint;
+
+    use super::*;
+
+    fn id(index: u64) -> Id {
+        Id::from_bits((1 << 32) | index).unwrap()
+    }
+
+    fn value<'a>(attributes: &'a [(&'static str, Option<String>)], name: &str) -> Option<&'a str> {
+        attributes
+            .iter()
+            .find(|(attribute, _)| *attribute == name)
+            .and_then(|(_, value)| value.as_deref())
+    }
+
+    #[test]
+    fn a_field_maps_to_attributes() {
+        let meta = FormMeta::new("login", "email")
+            .autocomplete("username")
+            .field_type(FieldType::Email)
+            .required(true)
+            .max_length(Some(64))
+            .enter_key_hint(Some(EnterKeyHint::Next))
+            .label("Email")
+            .invalid(true);
+        let attributes = attributes(&meta, false);
+        assert_eq!(value(&attributes, "name"), Some("email"));
+        assert_eq!(value(&attributes, "autocomplete"), Some("username"));
+        assert_eq!(value(&attributes, "type"), Some("email"));
+        assert_eq!(value(&attributes, "required"), Some(""));
+        assert_eq!(value(&attributes, "maxlength"), Some("64"));
+        assert_eq!(value(&attributes, "enterkeyhint"), Some("next"));
+        assert_eq!(value(&attributes, "aria-label"), Some("Email"));
+        assert_eq!(value(&attributes, "aria-invalid"), Some("true"));
+        // the type picks the keyboard, an explicit text mode would replace it
+        assert_eq!(value(&attributes, "inputmode"), None);
+    }
+
+    #[test]
+    fn unset_attributes_are_removed() {
+        let attributes = attributes(&FormMeta::new("f", "n").input_mode(InputMode::Numeric), true);
+        assert_eq!(value(&attributes, "inputmode"), Some("numeric"));
+        assert!(
+            attributes
+                .iter()
+                .any(|(name, value)| *name == "required" && value.is_none())
+        );
+        assert!(
+            attributes
+                .iter()
+                .any(|(name, value)| *name == "aria-invalid" && value.is_none())
+        );
+        // a textarea has no type
+        assert!(!attributes.iter().any(|(name, _)| *name == "type"));
+    }
+
+    #[test]
+    fn a_number_is_a_text_control() {
+        assert_eq!(type_attribute(FieldType::Number), "text");
+        assert_eq!(type_attribute(FieldType::Password), "password");
+        assert_eq!(type_attribute(FieldType::Telephone), "tel");
+    }
+
+    #[test]
+    fn placement_scales_to_css_pixels() {
+        let bounds = Rect::new(10.0, 20.0, 100.0, 30.0);
+        let placed = place(bounds, Rect::new(0.0, 0.0, 800.0, 600.0), 1.5);
+        assert_eq!(
+            (placed.left, placed.top, placed.width, placed.height),
+            (15.0, 30.0, 150.0, 45.0)
+        );
+        assert_eq!(placed.inset, None);
+    }
+
+    #[test]
+    fn a_clipped_field_keeps_its_box_and_loses_the_clipped_part() {
+        let bounds = Rect::new(0.0, 0.0, 100.0, 40.0);
+        let clip = Rect::new(0.0, 10.0, 60.0, 100.0);
+        let placed = place(bounds, clip, 1.0);
+        assert_eq!(
+            (placed.left, placed.top, placed.width, placed.height),
+            (0.0, 0.0, 100.0, 40.0)
+        );
+        assert_eq!(placed.inset, Some([10.0, 40.0, 0.0, 0.0]));
+        let away = place(bounds, Rect::new(500.0, 500.0, 10.0, 10.0), 1.0);
+        assert!(away.inset.is_some());
+    }
+
+    #[test]
+    fn blit_edits_are_written_once() {
+        let mut sync = ValueSync::default();
+        sync.created(id(1), "");
+        assert!(!sync.blit_changed(id(1), "", false));
+        assert!(sync.blit_changed(id(1), "a", false));
+        sync.wrote(id(1), "a");
+        assert!(!sync.blit_changed(id(1), "a", false));
+        // an unknown field is not ours to write
+        assert!(!sync.blit_changed(id(2), "a", false));
+    }
+
+    #[test]
+    fn a_composition_keeps_the_control() {
+        let mut sync = ValueSync::default();
+        sync.created(id(1), "");
+        assert!(!sync.blit_changed(id(1), "x", true));
+        assert!(sync.blit_changed(id(1), "x", false));
+        sync.wrote(id(1), "x");
+        assert_eq!(sync.dom_changed(id(1), "xy", true), None);
+        assert_eq!(sync.dom_changed(id(1), "xy", false), Some("xy".into()));
+    }
+
+    #[test]
+    fn autofill_reaches_blit_once() {
+        let mut sync = ValueSync::default();
+        sync.created(id(1), "");
+        assert_eq!(
+            sync.dom_changed(id(1), "ada@example.com", false),
+            Some("ada@example.com".into())
+        );
+        assert_eq!(sync.dom_changed(id(1), "ada@example.com", false), None);
+        // blit now holds it, so it is not written back
+        assert!(!sync.blit_changed(id(1), "ada@example.com", false));
+    }
+
+    #[test]
+    fn a_value_blit_rejected_is_written_back() {
+        let mut sync = ValueSync::default();
+        sync.created(id(1), "");
+        assert_eq!(sync.dom_changed(id(1), "toolong", false), Some("toolong".into()));
+        // blit kept "tool" because of the maximum length
+        assert!(sync.blit_changed(id(1), "tool", false));
+        sync.wrote(id(1), "tool");
+        assert_eq!(sync.dom_changed(id(1), "tool", false), None);
+    }
+
+    #[test]
+    fn a_normalised_value_is_not_an_edit() {
+        let mut sync = ValueSync::default();
+        sync.created(id(1), "");
+        // the control trims what it is given, which is what it reads back
+        assert!(sync.blit_changed(id(1), "a ", false));
+        sync.wrote(id(1), "a");
+        assert_eq!(sync.dom_changed(id(1), "a", false), None);
+        assert!(!sync.blit_changed(id(1), "a ", false));
+    }
+
+    #[test]
+    fn a_dom_value_equal_to_blits_is_not_an_edit() {
+        let mut sync = ValueSync::default();
+        sync.created(id(1), "");
+        assert!(sync.blit_changed(id(1), "a", false));
+        // the control reads back before the write was recorded
+        assert_eq!(sync.dom_changed(id(1), "a", false), None);
+    }
+
+    #[test]
+    fn forgotten_fields_are_not_tracked() {
+        let mut sync = ValueSync::default();
+        sync.created(id(1), "");
+        sync.forget(id(1));
+        assert_eq!(sync.dom_changed(id(1), "x", false), None);
+    }
+}
