@@ -40,19 +40,27 @@ where
             && self.nine_slice.is_none()
             && self.horizontal_tiling == ImageTiling::None
             && self.vertical_tiling == ImageTiling::None;
-        ui.measure(move |_, constraints| {
-            let natural = Size::new(pixels.width as f32, pixels.height as f32);
-            let mut size = intrinsic.unwrap_or(natural);
-            if contain {
-                size.width = size.width.min(constraints.max.width);
-                size.height = size.height.min(constraints.max.height);
-                let scale = (size.width / natural.width).min(size.height / natural.height).max(0.0);
-                size = Size::new(natural.width * scale, natural.height * scale);
-            }
-            constraints.constrain(size)
-        });
+        ui.measure(move |_, constraints| measure(pixels, intrinsic, contain, constraints));
         ui.paint(move |cx, area| cx.context_mut().paint(area, &self));
     }
+}
+
+/// the size an image asks for inside `constraints`
+pub(crate) fn measure(
+    pixels: Size<u32>,
+    intrinsic: Option<Size<f32>>,
+    contain: bool,
+    constraints: blit::Constraints<f32>,
+) -> Size<f32> {
+    let natural = Size::new(pixels.width as f32, pixels.height as f32);
+    let mut size = intrinsic.unwrap_or(natural);
+    if contain {
+        size.width = size.width.min(constraints.max.width);
+        size.height = size.height.min(constraints.max.height);
+        let scale = (size.width / natural.width).min(size.height / natural.height).max(0.0);
+        size = Size::new(natural.width * scale, natural.height * scale);
+    }
+    constraints.constrain(size)
 }
 
 impl Image {

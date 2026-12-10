@@ -35,7 +35,10 @@ web-sys = { version = "0.3", features = [
     "FontFaceSet",
     "HtmlCanvasElement",
     "HtmlElement",
+    "HtmlMediaElement",
+    "MediaStream",
     "HtmlTextAreaElement",
+    "HtmlVideoElement",
     "ImageData",
     "InputEvent",
     "KeyboardEvent",
@@ -43,6 +46,8 @@ web-sys = { version = "0.3", features = [
     "MouseEvent",
     "Navigator",
     "Node",
+    "OffscreenCanvas",
+    "OffscreenCanvasRenderingContext2d",
     "PointerEvent",
     "ResizeObserver",
     "ResizeObserverBoxOptions",
@@ -59,6 +64,10 @@ blit-gui-widget.workspace = true
 
 [[example]]
 name = "hello"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "video"
 crate-type = ["cdylib"]
 
 [lints]

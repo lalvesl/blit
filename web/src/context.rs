@@ -1,9 +1,12 @@
-use blit::{LogicalRect, Paint};
+use blit::{Corners, LogicalRect, Paint};
 use blit_cpu::{PackedPixel, Renderer, Scanline, VecBuffer};
 use blit_gui::{
-    image::{ImageData, ImageHandle},
+    image::{ImageData, ImageFit, ImageHandle},
     text::TextSystem,
+    video::{VideoHandle, VideoMode},
 };
+
+use crate::video::{Clips, Placement};
 
 /// bytes in memory are red, green, blue, alpha, which is what canvas `ImageData` takes
 pub(crate) type Pixel = PackedPixel<0, 8, 16, 0xff00_0000>;
@@ -111,6 +114,10 @@ pub struct WebContext {
     pub(crate) paste_requested: bool,
     pub(crate) pending_paste: Option<String>,
     pub(crate) field: Option<TextField>,
+    pub(crate) clips: Clips,
+    pub(crate) placements: Vec<Placement>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) videos: crate::video_dom::Videos,
 }
 
 impl WebContext {
@@ -120,11 +127,26 @@ impl WebContext {
             paste_requested: false,
             pending_paste: None,
             field: None,
+            clips: Clips::default(),
+            placements: Vec::new(),
+            #[cfg(target_arch = "wasm32")]
+            videos: Default::default(),
         }
     }
 
     pub fn create_image(&mut self, data: ImageData) -> ImageHandle {
         self.renderer.create_image(data)
+    }
+
+    /// starts a clip, `Ui::paint` closures reach this through the host
+    pub(crate) fn push_clip(&mut self, area: LogicalRect, radius: Corners<f32>) {
+        self.clips.push(area, radius);
+        self.renderer.push_clip(area, radius);
+    }
+
+    pub(crate) fn pop_clip(&mut self) {
+        self.clips.pop();
+        self.renderer.pop_clip();
     }
 
     /// reports the focused text widget to the browser
@@ -184,5 +206,16 @@ where
 impl blit_gui::Context for WebContext {
     fn text(&mut self) -> &mut dyn TextSystem {
         self.renderer.text()
+    }
+
+    fn place_video(&mut self, video: &VideoHandle, area: LogicalRect, fit: ImageFit, mode: VideoMode) -> bool {
+        self.placements.push(Placement {
+            video: video.clone(),
+            area,
+            clip: self.clips.visible(area),
+            fit,
+            mode,
+        });
+        mode == VideoMode::Overlay
     }
 }

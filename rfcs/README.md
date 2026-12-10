@@ -16,7 +16,7 @@ the stacked-branch workflow.
 | 0002 | [Mutable images](0002-mutable-images.md) | `feat/image-mutable`     | IMPLEMENTED |
 | 0003 | [Image loading](0003-image-loading.md)  | `feat/image-loader`       | PLANNED |
 | 0004 | [Web platform crate](0004-web-platform.md) | `feat/web-platform`    | PLANNED |
-| 0005 | [Video](0005-video.md)                  | `feat/video`              | PLANNED |
+| 0005 | [Video](0005-video.md)                  | `feat/video`              | IMPLEMENTED |
 | 0006 | [Semantic tree](0006-semantic-tree.md)  | `feat/semantics`          | PLANNED |
 | 0007 | [Keyboard navigation](0007-keyboard-navigation.md) | `feat/focus-navigation` | PLANNED |
 | 0008 | [Text editing](0008-text-editing.md)    | `feat/text-editing`       | PLANNED |

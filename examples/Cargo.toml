@@ -52,6 +52,10 @@ name = "loader-demo"
 path = "loader.rs"
 
 [[example]]
+name = "video-demo"
+path = "video.rs"
+
+[[example]]
 name = "tui-demo"
 path = "tui.rs"
 

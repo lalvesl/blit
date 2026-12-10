@@ -33,6 +33,7 @@
 mod context;
 mod keys;
 mod layout;
+mod video;
 
 pub use self::context::{EnterKey, InputMode, TextField, WebContext};
 
@@ -46,6 +47,8 @@ mod host;
 mod ime;
 #[cfg(target_arch = "wasm32")]
 mod text;
+#[cfg(target_arch = "wasm32")]
+mod video_dom;
 
 #[cfg(target_arch = "wasm32")]
 pub use self::{

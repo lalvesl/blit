@@ -53,6 +53,7 @@ pub fn run(
         ime,
         config.background,
     )));
+    host.borrow_mut().shared = Rc::downgrade(&host);
     for font in config.fonts {
         register(font, &host, &epoch)?;
     }

@@ -1,6 +1,10 @@
 //! the frame loop, the browser's counterpart of the desktop event loop
 
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{
+    cell::RefCell,
+    rc::{Rc, Weak},
+    time::Duration,
+};
 
 use blit::{
     FrameInfo, LogicalPoint, Size, Tree, Ui,
@@ -45,6 +49,8 @@ pub struct Host {
     /// the last keydown mapped to a key, otherwise a soft keyboard sends the edit as an input event
     pub key_handled: bool,
     rgba: Vec<u8>,
+    /// the host itself, for event handlers that wake it
+    pub shared: Weak<RefCell<Host>>,
 }
 
 pub type Shared = Rc<RefCell<Host>>;
@@ -91,6 +97,7 @@ impl Host {
             paste_key: false,
             key_handled: false,
             rgba: Vec::new(),
+            shared: Weak::new(),
         }
     }
 
@@ -229,8 +236,18 @@ impl Host {
         self.incoming_paste = None;
         self.tree.paint(
             &mut self.context,
-            |cx, area, radius| cx.renderer.push_clip(area, radius),
-            |cx| cx.renderer.pop_clip(),
+            |cx, area, radius| cx.push_clip(area, radius),
+            |cx| cx.pop_clip(),
+        );
+        crate::video_dom::sync(
+            &mut self.context,
+            &crate::video_dom::Env {
+                canvas: &self.canvas,
+                window: &self.window,
+                shared: &self.shared,
+                scale: self.scale,
+                pixels_per_css: self.pixels_per_css,
+            },
         );
         // the buffer lives across frames, so it holds the previous one
         self.context.renderer.render(1);
