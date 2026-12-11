@@ -429,9 +429,12 @@ impl<'ui, C: Context> Ui<'ui, C> {
         Rect::new(screen.x, screen.y, screen.width, height)
     }
 
-    /// whether the screen size or the [`Self::visible_area`] changed since the previous build
-    pub fn visible_area_changed(&self) -> bool {
-        self.tree.visible_changed
+    /// whether the [`Self::visible_area`] shrank in this build under a focused node that needs it, as a soft
+    /// keyboard opening does: the covered height grew, or the screen got shorter while a text input held focus
+    ///
+    /// a resize without a text input, and a visible area that only moved or grew, are not reported
+    pub fn visible_area_shrunk(&self) -> bool {
+        self.tree.visible_shrunk
     }
 
     /// the timestamp of this build

@@ -272,7 +272,7 @@ fn update<C: Context>(
     axis: Axis,
     scroll_speed: f32,
     inertia_friction: f32,
-) -> (bool, bool) {
+) -> (bool, bool, bool) {
     let viewport_known = if let Some(area) = ui.area() {
         state.viewport_extent = axis.extent(area.size());
         true
@@ -326,7 +326,9 @@ fn update<C: Context>(
     if state.offset != before {
         state.inertia.latch = Some(now);
     }
-    (thumb_active, viewport_known)
+    // a contact, a scrollbar drag or inertia moves the content, which a reveal must not fight
+    let busy = motion.active || motion.delta != Point::ZERO || thumb_active || state.inertia.velocity != 0.0;
+    (thumb_active, viewport_known, busy)
 }
 
 enum ScrollbarInput {
@@ -1111,5 +1113,181 @@ mod tests {
         step(&mut state, 0.0);
         assert!(state.maximum_offset() >= 800.0);
         assert_eq!(state.end_inset, 0.0);
+    }
+
+    /// a column of focusable rows in a scroll area, the sixth one focused, as the visible area changes
+    struct Rows {
+        tree: Tree<TestContext>,
+        state: ScrollState<f32>,
+        focused: bool,
+        text: bool,
+        millis: u64,
+    }
+
+    impl Rows {
+        fn new(text: bool) -> Self {
+            Self {
+                tree: Tree::default(),
+                state: ScrollState::new(),
+                focused: false,
+                text,
+                millis: 0,
+            }
+        }
+
+        fn build(&mut self, height: f32, covered: f32, input: Input<f32>) {
+            self.millis += 16;
+            let (focused, text) = (self.focused, self.text);
+            let state = &mut self.state;
+            self.tree.build(
+                &mut TestContext,
+                FrameInfo::new(Size::new(200.0, height)).obscured_bottom(covered),
+                Duration::from_millis(self.millis),
+                input,
+                |ui: Ui<'_, TestContext>| {
+                    Scroll::new(state)
+                        .begin(ui)
+                        .content(|ui| {
+                            let mut rows = ui.layout(crate::layout::flex::column());
+                            for index in 0..6u8 {
+                                let mut row = rows.child().key(Scope::ROOT, index).ui();
+                                row.interact(interact::focus());
+                                if index == 5 && focused {
+                                    row.focus();
+                                    if text {
+                                        let id = row.id();
+                                        row.request_text_input(blit::input::TextInputRequest {
+                                            id,
+                                            caret: blit::Rect::default(),
+                                            mode: blit::input::InputMode::Text,
+                                            password: false,
+                                            value: alloc::string::String::new(),
+                                            selection: (0, 0),
+                                        });
+                                    }
+                                }
+                                row.measure(|_, bounds| bounds.constrain(Size::new(200.0, 50.0)));
+                            }
+                            rows.child()
+                                .ui()
+                                .measure(|_, bounds| bounds.constrain(Size::new(200.0, 800.0)));
+                        })
+                        .scrollbar(|_| {}, |_, _| {})
+                },
+            );
+            self.tree.layout(&mut TestContext);
+        }
+
+        fn settle(&mut self, height: f32, covered: f32) {
+            for _ in 0..8 {
+                self.build(height, covered, Input::None);
+            }
+        }
+
+        /// focused and settled at the given size
+        fn focus(text: bool, height: f32) -> Self {
+            let mut rows = Self::new(text);
+            rows.settle(height, 0.0);
+            rows.focused = true;
+            rows.settle(height, 0.0);
+            rows
+        }
+    }
+
+    #[test]
+    fn a_window_resize_does_not_pull_the_page_back_to_the_focus() {
+        for text in [true, false] {
+            let mut rows = Rows::focus(text, 200.0);
+            // scroll away from the focused row, as a user does, then resize
+            rows.state.scroll_to(0.0);
+            rows.settle(200.0, 0.0);
+            rows.settle(260.0, 0.0);
+            assert_eq!(rows.state.offset, 0.0, "a taller window, text {text}");
+        }
+        // shrinking with nothing to type in is no keyboard
+        let mut rows = Rows::focus(false, 200.0);
+        rows.state.scroll_to(0.0);
+        rows.settle(200.0, 0.0);
+        rows.settle(120.0, 0.0);
+        assert_eq!(rows.state.offset, 0.0, "a shorter window, no text input");
+    }
+
+    #[test]
+    fn a_slider_focused_by_a_tap_stays_put_when_the_keyboard_state_changes_size() {
+        let mut rows = Rows::focus(false, 200.0);
+        let offset = rows.state.offset;
+        assert!(offset > 0.0, "the focused row was revealed: {offset}");
+        rows.settle(150.0, 0.0);
+        assert_eq!(rows.state.offset, offset, "resized");
+    }
+
+    #[test]
+    fn a_text_field_is_revealed_when_the_keyboard_shows_and_the_page_clamps_when_it_leaves() {
+        let mut rows = Rows::focus(true, 200.0);
+        rows.state.scroll_to(0.0);
+        rows.settle(200.0, 0.0);
+        assert_eq!(rows.state.offset, 0.0);
+        rows.settle(200.0, 100.0);
+        assert!(
+            rows.state.offset > 0.0,
+            "revealed above the keyboard: {}",
+            rows.state.offset
+        );
+        let end = rows.state.maximum_offset();
+        rows.state.scroll_to(end);
+        rows.settle(200.0, 100.0);
+        assert!(
+            rows.state.offset > 100.0,
+            "scrolled into the extra room: {}",
+            rows.state.offset
+        );
+        // the keyboard leaving takes the extra room away, and the offset with it
+        rows.focused = false;
+        rows.settle(200.0, 0.0);
+        assert_eq!(rows.state.end_inset, 0.0);
+        assert_eq!(
+            rows.state.offset,
+            rows.state.maximum_offset(),
+            "clamped back to the end"
+        );
+    }
+
+    #[test]
+    fn a_text_field_is_revealed_when_the_window_shrinks_over_it() {
+        let mut rows = Rows::focus(true, 400.0);
+        rows.state.scroll_to(0.0);
+        rows.settle(400.0, 0.0);
+        rows.settle(150.0, 0.0);
+        assert!(rows.state.offset > 0.0, "revealed: {}", rows.state.offset);
+    }
+
+    #[test]
+    fn a_user_pan_cancels_the_reveal() {
+        use blit::input::TouchPhase::{Down, Move, Up};
+
+        use crate::test::pointer;
+
+        let mut rows = Rows::focus(true, 200.0);
+        rows.state.scroll_to(0.0);
+        rows.settle(200.0, 0.0);
+        // the keyboard rises and the finger pans the page back before the reveal is done
+        rows.build(200.0, 100.0, Input::None);
+        let revealed = rows.state.offset;
+        rows.build(200.0, 100.0, pointer(Some(1), Down, 100.0, 40.0));
+        for y in [60.0, 90.0, 120.0] {
+            rows.build(200.0, 100.0, pointer(Some(1), Move, 100.0, y));
+        }
+        let panned = rows.state.offset;
+        assert!(
+            panned < revealed,
+            "the finger took the page down: {panned} < {revealed}"
+        );
+        rows.build(200.0, 100.0, pointer(Some(1), Up, 100.0, 120.0));
+        rows.settle(200.0, 100.0);
+        assert!(
+            rows.state.offset <= panned,
+            "no reveal fought the pan: {}",
+            rows.state.offset
+        );
     }
 }

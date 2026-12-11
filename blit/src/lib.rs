@@ -342,8 +342,9 @@ pub struct Tree<C: Context> {
     screen: Rect<C::Scalar>,
     /// the height at the bottom of `screen` that a soft keyboard or another host overlay covers
     obscured_bottom: C::Scalar,
-    /// the screen size or the obscured height changed in this build
-    visible_changed: bool,
+    /// the visible area got smaller in this build in a way a focused text input needs to be brought into view
+    /// for: a soft keyboard covers more, or the screen shrank while a text input held focus
+    visible_shrunk: bool,
 
     //
     // flags, grouped at the end to avoid padding under repr(C)
@@ -399,7 +400,7 @@ impl<C: Context> Default for Tree<C> {
             time: Duration::ZERO,
             screen: Rect::default(),
             obscured_bottom: C::Scalar::ZERO,
-            visible_changed: false,
+            visible_shrunk: false,
 
             has_custom_order: false,
             has_clips: false,
@@ -511,7 +512,7 @@ impl<C: Context> Tree<C> {
         self.slots.begin();
         self.focus = FocusRequest::Keep;
         self.navigation.begin();
-        self.text_input = None;
+        let had_text_input = self.text_input.take().is_some();
         self.form_fields.clear();
         self.form_submits.clear();
         self.form_confirms.clear();
@@ -534,7 +535,11 @@ impl<C: Context> Tree<C> {
         self.time = time;
         let size = info.size;
         self.resized = self.screen.size() != size;
-        self.visible_changed = self.resized || self.obscured_bottom != info.obscured_bottom;
+        // a resize without a focused text input, or one the keyboard does not cause (a window dragged, the
+        // browser address bar collapsing), is no reason to move the page
+        let keyboard = info.obscured_bottom > self.obscured_bottom;
+        let shrank = size.height - info.obscured_bottom < self.screen.height - self.obscured_bottom;
+        self.visible_shrunk = keyboard || (shrank && had_text_input);
         self.obscured_bottom = info.obscured_bottom;
         self.screen = Rect::new(C::Scalar::ZERO, C::Scalar::ZERO, size.width, size.height);
         for animation in &mut self.animations {

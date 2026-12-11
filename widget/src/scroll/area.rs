@@ -36,14 +36,16 @@ impl<'state, T: Scalar> Scroll<'state, T> {
         let parts = ui.scope();
         let covered = covered_end(&ui, axis);
         state.end_inset = covered;
-        let (thumb_active, viewport_known) = update(state, &mut ui, parts, axis, scroll_speed, inertia_friction);
+        let (thumb_active, viewport_known, busy) = update(state, &mut ui, parts, axis, scroll_speed, inertia_friction);
         if let Some(Action::SetNumber(offset)) = ui.action() {
             state.scroll_to(T::from_f32(*offset as f32).max(T::ZERO));
         }
-        // a focus change reveals the focused node wherever it is, and so does a change of the visible area
-        // while it holds focus, such as a soft keyboard opening over it. the layout takes a few builds to
-        // follow such a change, so the reveal repeats until it has
-        if ui.visible_area_changed() && ui.focus_within().is_some() {
+        // a focus change reveals the focused node wherever it is, and so does the visible area shrinking under
+        // it, such as a soft keyboard opening. the layout takes a few builds to follow such a change, so the
+        // reveal repeats until it has. a user moving the content cancels it
+        if busy {
+            state.reveal_frames = 0;
+        } else if ui.visible_area_shrunk() && ui.focus_within().is_some() {
             state.reveal_frames = REVEAL_FRAMES;
         }
         if (ui.focus_moved() || state.reveal_frames > 0)

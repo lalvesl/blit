@@ -70,6 +70,9 @@ pub trait Interact<C: Context>: Copy + 'static {
 pub struct ContactId(NonZeroU32);
 
 /// kind of pointer producing a contact
+///
+/// a pen is reported as a mouse: hosts send its contacts as `Mouse(Primary)`, so a pen drags, hovers and clicks like a
+/// mouse and does not pan content the way a finger does
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ContactSource {
     Mouse(MouseButton),

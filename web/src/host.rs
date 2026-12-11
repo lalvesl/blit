@@ -52,6 +52,9 @@ pub struct Host {
     /// the height at the bottom of the canvas that a soft keyboard covers without resizing the page, in logical
     /// pixels, which the app sees as [`Ui::visible_area`]
     obscured_bottom: f32,
+    /// the visual viewport height and the canvas height behind `obscured_bottom`, so a viewport that only
+    /// scrolled (its height unchanged) leaves it alone
+    obscured_key: (f64, f64),
     pub modifiers: Modifiers,
     /// command is the shortcut modifier
     pub apple: bool,
@@ -121,6 +124,7 @@ impl Host {
             pixels_per_css: 1.0,
             device_size: None,
             obscured_bottom: 0.0,
+            obscured_key: (0.0, 0.0),
             modifiers: Modifiers::NONE,
             apple,
             frame_pending: false,
@@ -182,13 +186,19 @@ impl Host {
     /// a browser that resizes the layout viewport for the keyboard (`interactive-widget=resizes-content`) shrinks
     /// the canvas instead, so this stays zero there. a pinch zoom shrinks the visual viewport too, which is no
     /// keyboard, so it counts only at scale one
-    fn read_obscured(&self, canvas: &web_sys::DomRect) -> f32 {
+    fn read_obscured(&mut self, canvas: &web_sys::DomRect) -> f32 {
         let Some(viewport) = self.window.visual_viewport() else {
             return 0.0;
         };
         if (viewport.scale() - 1.0).abs() > 0.01 {
             return 0.0;
         }
+        // the visual viewport scrolls as the page moves under a keyboard, which is no change of what covers it
+        let key = (viewport.height(), canvas.height());
+        if key == self.obscured_key {
+            return self.obscured_bottom;
+        }
+        self.obscured_key = key;
         let visible_bottom = viewport.offset_top() + viewport.height();
         let covered = (canvas.bottom() - visible_bottom).clamp(0.0, canvas.height());
         if covered < 1.0 || !covered.is_finite() {
