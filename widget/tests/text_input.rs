@@ -180,3 +180,43 @@ fn arrows_across_lines_keep_the_logical_move() {
     let neighbors = [(1, caret(10.0, 0.0)), (3, caret(0.0, 10.0))];
     assert_eq!(visual_target(false, current, neighbors), None);
 }
+
+const SECRETS: [&str; 4] = [
+    "hunter22",
+    "sen\u{e7}\u{e3}o",
+    "a\u{1f44d}\u{1f3fd}b\u{1f468}\u{200d}\u{1f469}",
+    "e\u{301}x",
+];
+
+#[test]
+fn password_caret_and_selection_follow_one_bullet_per_grapheme() {
+    use unicode_segmentation::UnicodeSegmentation;
+    let width = MASK.len_utf8();
+    for secret in SECRETS {
+        let boundaries: Vec<usize> = secret
+            .grapheme_indices(true)
+            .map(|(index, _)| index)
+            .chain([secret.len()])
+            .collect();
+        for (count, &offset) in boundaries.iter().enumerate() {
+            let mut state = state(secret);
+            state.cursor = offset;
+            state.anchor = 0;
+            let map = Map::new(&state, true);
+            assert_eq!(map.caret(&state), count * width, "{secret:?} caret after {count}");
+            assert_eq!(
+                map.selection(&state),
+                (0, count * width),
+                "{secret:?} selection to {count}"
+            );
+            assert_eq!(
+                map.from_display(&state, count * width),
+                offset,
+                "{secret:?} hit test at {count}"
+            );
+        }
+        let state = state(secret);
+        let map = Map::new(&state, true);
+        assert_eq!(map.text(&state).len(), (boundaries.len() - 1) * width);
+    }
+}

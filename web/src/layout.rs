@@ -393,4 +393,23 @@ mod test {
             }
         }
     }
+
+    /// a password is drawn as bullets, so the caret after N graphemes is N bullets wide and a hit lands between bullets
+    #[test]
+    fn bullets_place_the_caret_one_per_grapheme() {
+        const BULLET: char = '\u{2022}';
+        let bullets = |text: &str| text.chars().count() as f32 * 4.5;
+        for count in [0usize, 1, 3, 8] {
+            let text: String = std::iter::repeat_n(BULLET, count).collect();
+            let layout = build(&text, TextWrap::None, None, None, METRICS, &mut |word| bullets(word));
+            for n in 0..=count {
+                let offset = n * BULLET.len_utf8();
+                assert_eq!(layout.x_at(0, &text, offset, &mut |word| bullets(word)), n as f32 * 4.5);
+                // a hit anywhere within half a bullet of the boundary resolves to that boundary
+                let x = n as f32 * 4.5 + 1.0;
+                let hit = layout.offset_at(0, &text, x, &mut |word| bullets(word));
+                assert_eq!(hit, offset, "{count} bullets, hit at {x}");
+            }
+        }
+    }
 }
