@@ -227,6 +227,11 @@ impl Host {
     }
 
     /// css pixels from the canvas corner to logical pixels
+    /// whether a widget under `position` zooms itself, going by the last frame
+    pub fn zoom_at(&self, position: LogicalPoint) -> bool {
+        self.tree.zoom_at(position)
+    }
+
     pub fn logical(&self, x: i32, y: i32) -> LogicalPoint {
         let factor = self.pixels_per_css / f64::from(self.scale);
         LogicalPoint::new((f64::from(x) * factor) as f32, (f64::from(y) * factor) as f32)

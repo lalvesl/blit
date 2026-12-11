@@ -757,6 +757,40 @@ impl<A: Application> ApplicationHandler<Event<A::Input>> for Runner<A> {
                     phase,
                 });
             }
+            // a touchpad pinch is a ctrl wheel, which is how browsers report it too
+            WindowEvent::PinchGesture { delta, phase, .. } => {
+                let scale = self.scale();
+                let position = self.cursor.map_or_else(
+                    || {
+                        let size = self.window.inner_size();
+                        LogicalPoint {
+                            x: size.width as f32 / scale / 2.0,
+                            y: size.height as f32 / scale / 2.0,
+                        }
+                    },
+                    |position| logical_position(position, scale),
+                );
+                let phase = match phase {
+                    TouchPhase::Started => ScrollPhase::Started,
+                    TouchPhase::Moved => ScrollPhase::Moved,
+                    TouchPhase::Ended => ScrollPhase::Ended,
+                    TouchPhase::Cancelled => ScrollPhase::Cancelled,
+                };
+                self.window.request_redraw();
+                self.push_input(Input::Scroll {
+                    position,
+                    // magnification is a fraction of the size, the ctrl wheel scales by exp(-delta * 0.005)
+                    delta: LogicalPoint::new(0.0, -(delta as f32) * 200.0),
+                    modifiers: Modifiers::new(
+                        self.modifiers.shift(),
+                        true,
+                        self.modifiers.alt(),
+                        self.modifiers.super_key(),
+                    ),
+                    continuous: true,
+                    phase,
+                });
+            }
             WindowEvent::KeyboardInput { event, .. } => {
                 self.window.request_redraw();
                 let key = match event.logical_key {

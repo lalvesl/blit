@@ -16,6 +16,15 @@ const DRIFT: f32 = 4.0;
 /// sequence: it only counts after this long without one, in milliseconds
 const QUIET: f64 = 100.0;
 
+/// whether a wheel event is left to the browser's page zoom
+///
+/// a pinch on a trackpad arrives as a wheel with ctrl held, and the page zooms unless the event is cancelled in
+/// the listener itself, so the decision is made at once from the last frame: ctrl over a widget that zooms
+/// itself is blit's, anywhere else it is the browser's
+pub(crate) fn leaves_to_browser(ctrl: bool, over_zoom: bool) -> bool {
+    ctrl && !over_zoom
+}
+
 /// what to send for one wheel event
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Step {
@@ -79,6 +88,14 @@ fn far(a: (f32, f32), b: (f32, f32)) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ctrl_is_the_browsers_unless_a_widget_zooms() {
+        assert!(leaves_to_browser(true, false));
+        assert!(!leaves_to_browser(true, true));
+        assert!(!leaves_to_browser(false, false));
+        assert!(!leaves_to_browser(false, true));
+    }
 
     const HERE: (f32, f32) = (100.0, 100.0);
 

@@ -313,12 +313,13 @@ fn pointer(host: &Shared, canvas: &web_sys::HtmlCanvasElement) {
 
 fn wheel(host: &Shared, canvas: &web_sys::HtmlCanvasElement) {
     listen::<web_sys::WheelEvent>(canvas, "wheel", host, |host, event| {
-        // a pinch or ctrl and wheel zooms the page, which shows up as a new device pixel ratio
-        if event.ctrl_key() {
+        let position = host.logical(event.offset_x(), event.offset_y());
+        // a pinch or ctrl and wheel zooms the page, which shows up as a new device pixel ratio, unless a widget
+        // over the pointer zooms itself
+        if crate::wheel::leaves_to_browser(event.ctrl_key(), host.zoom_at(position)) {
             return;
         }
         event.prevent_default();
-        let position = host.logical(event.offset_x(), event.offset_y());
         let css = (host.pixels_per_css / f64::from(host.scale)) as f32;
         // dom deltas already point the way the content moves, like the desktop loop's negated winit deltas
         let (x, y) = (event.delta_x() as f32, event.delta_y() as f32);
