@@ -316,7 +316,11 @@ fn wheel(host: &Shared, canvas: &web_sys::HtmlCanvasElement) {
         let position = host.logical(event.offset_x(), event.offset_y());
         // a pinch or ctrl and wheel zooms the page, which shows up as a new device pixel ratio, unless a widget
         // over the pointer zooms itself
-        if crate::wheel::leaves_to_browser(event.ctrl_key(), host.zoom_at(position)) {
+        let ctrl = event.ctrl_key();
+        let time = event.time_stamp();
+        // a ctrl sequence blit took stays blit's until it ends, wherever the pointer drifts
+        let over_zoom = host.zoom_at(position) || host.wheel.holds_zoom(time, (position.x, position.y), ctrl);
+        if crate::wheel::leaves_to_browser(ctrl, over_zoom) {
             return;
         }
         event.prevent_default();
@@ -334,9 +338,7 @@ fn wheel(host: &Shared, canvas: &web_sys::HtmlCanvasElement) {
         let modifiers = modifiers(host, &event);
         host.modifiers = modifiers;
         // the dom sends no gesture phases, so a pause or a moved pointer is where a sequence starts
-        let step = host
-            .wheel
-            .wheel(event.time_stamp(), (position.x, position.y), continuous);
+        let step = host.wheel.wheel(time, (position.x, position.y), continuous, ctrl);
         host.end_wheel(step.end, modifiers);
         host.push_input(Input::Scroll {
             position,

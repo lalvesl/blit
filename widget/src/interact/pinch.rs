@@ -92,10 +92,13 @@ impl<C: Context> blit::Interact<C> for Interact {
 
     fn update(&self, state: &mut State<C::Scalar>, cx: &mut InteractCx<'_, C::Scalar>) -> Response<C::Scalar> {
         let wheel = self.wheel(state, cx);
+        // a wheel sequence a browser never ends is held, but fingers still land, lift and are tracked, so
+        // they are not lost when it finally ends
+        let touch = self.touch(state, cx);
         if wheel.active || wheel.deactivated || wheel.plain_wheel {
             return wheel;
         }
-        self.touch(state, cx)
+        touch
     }
 }
 
@@ -356,6 +359,21 @@ mod tests {
         // super takes it too
         let zoom = next(wheel(-20.0, Modifiers::SUPER, ScrollPhase::Started));
         assert!(zoom.0.scale > 1.0);
+    }
+
+    #[test]
+    fn fingers_are_tracked_while_a_wheel_sequence_is_held() {
+        let mut tree = Tree::default();
+        let mut next = |input| step(&mut tree, input, chart);
+        next(Input::None);
+        assert!(next(wheel(-100.0, Modifiers::CONTROL, ScrollPhase::Started)).0.active);
+        // a browser never ends it, the fingers still land and the wheel says nothing more
+        next(pointer(Some(1), Down, 40.0, 50.0));
+        let joined = next(pointer(Some(2), Down, 80.0, 50.0));
+        assert!(joined.0.active && joined.0.fingers == 0 && !joined.0.changed());
+        next(wheel(0.0, Modifiers::CONTROL, ScrollPhase::Ended));
+        let after = next(Input::None);
+        assert!(after.0.active && after.0.fingers == 2, "{:?}", after.0);
     }
 
     #[test]

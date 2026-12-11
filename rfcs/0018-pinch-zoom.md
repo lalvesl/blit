@@ -33,6 +33,13 @@ from a wheel turned with ctrl or super held. A widget that does not register it 
   ctrl wheel when `zoom_at` is true and leaves it to the browser everywhere else, so page zoom still works outside
   zoomable widgets. Touch needs nothing new: the canvas has `touch-action: none`, so the browser never takes a
   pinch over it, and the pointer events of both fingers reach blit.
+- **A wheel sequence is never ended by a browser.** The pinch interaction keeps tracking fingers while a ctrl wheel
+  sequence is held, so a chart can treat only `fingers > 0` as a gesture and not stay in gesture mode after a
+  trackpad pinch. The web latch ends a sequence when ctrl changes, and a ctrl sequence blit took keeps being
+  cancelled and routed to blit until it ends, even if the pointer drifts off the widget.
+- **Ctrl or super never scrolls.** The scroll interaction leaves a new sequence with ctrl or super to the zoom
+  interaction or nobody, so a desktop pinch (a synthetic ctrl wheel) or ctrl and wheel over a scroll area does not
+  scroll it, like page zoom in a browser.
 
 ## Not done
 

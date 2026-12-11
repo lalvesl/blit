@@ -1,4 +1,4 @@
-use blit::{Action, Axis, Context, InteractCx, Phase, Point, Scalar, builder};
+use blit::{Action, Axis, Context, InteractCx, Phase, Point, Scalar, builder, input::Modifiers};
 
 builder! {
     /// wheel and trackpad scrolling, keeping continuous sequences until they end
@@ -76,6 +76,11 @@ impl Interact {
                 ..Response::default()
             };
         };
+        // ctrl or super with a wheel is a zoom, which only a zooming widget takes: a browser zooms the page
+        // with it and a touchpad pinch arrives as one, so it never scrolls
+        if !held && (event.modifiers.contains(Modifiers::CONTROL) || event.modifiers.contains(Modifiers::SUPER)) {
+            return Response::default();
+        }
         let Point { x, y } = event.delta;
         // a held sequence stays whatever its direction, so only one not yet held waits for a direction
         if !held
@@ -162,6 +167,28 @@ mod tests {
         let [left, right] = next(scroll(ScrollPhase::Ended, 0.0));
         assert!(left.deactivated && left.released && !left.active);
         assert_eq!(right, Response::default());
+    }
+
+    #[test]
+    fn ctrl_or_super_wheel_does_not_scroll() {
+        let mut tree = Tree::<TestContext>::default();
+        let mut next = |input| {
+            step(&mut tree, input, |mut ui: Ui<'_, TestContext>| {
+                ui.interact(interact::scroll())
+            })
+        };
+        let scroll = |modifiers, phase| Input::Scroll {
+            position: Point::new(10.0, 10.0),
+            delta: Point::new(0.0, 5.0),
+            continuous: true,
+            phase,
+            modifiers,
+        };
+        next(Input::None);
+        for modifiers in [Modifiers::CONTROL, Modifiers::SUPER] {
+            assert_eq!(next(scroll(modifiers, ScrollPhase::Started)), Response::default());
+        }
+        assert!(next(scroll(Modifiers::NONE, ScrollPhase::Started)).active);
     }
 
     #[test]
