@@ -441,9 +441,9 @@ pub fn attach(host: &Shared) {
             }
             let Some(id) = host.forms.target(&event) else { return };
             host.forms.watch = host.forms.watch.max(30);
-            let composing = host.ime.owned_field() == Some(id);
+            let owned = host.ime.owned_field() == Some(id);
             let Some(element) = host.forms.element(id) else { return };
-            if let Some(text) = host.forms.sync.dom_changed(id, &value_of(&element), composing) {
+            if let Some(text) = host.forms.sync.dom_event(id, &value_of(&element), owned) {
                 host.push_input(Input::Action {
                     node: id,
                     action: Action::SetText(text),

@@ -90,7 +90,11 @@ what a manager fills. Nothing is collected unless an input opts in.
 - **Value races.** The control the input method owns holds text blit has not built yet (a composition that just
   committed, such as Android Gboard composing in the middle of a text right after focusing). While the 30 or 180
   frame watch runs, `ValueSync` therefore ignores that control unless the browser announced a fill for it, and the
-  build that applies the commit writes blit's text back to the control.
+  build that applies the commit writes blit's text back to the control. An extension that fills the focused field
+  sets the value and sends `input` without that announcement, so an `input` or `change` event on the owned control is
+  an external fill unless an edit of blit's own came before it: `beforeinput`, `compositionstart` and `compositionend`
+  mark the field as edited, and the next build that applies blit's text clears the mark. The poll still skips the
+  owned control, only events and announcements reach it.
 - **DOM churn.** A control remembers the attributes and the placement it was last given and a frame writes only the
   difference.
 - **Events during a frame.** A focus or composition event the browser dispatches while a frame runs (the host is

@@ -395,6 +395,10 @@ fn keyboard(host: &Shared, window: &web_sys::Window) {
 /// the event that says it lost the focus
 fn text(host: &Shared, textarea: &web_sys::HtmlElement, release: &str) {
     listen::<web_sys::InputEvent>(textarea, "beforeinput", host, |host, event| {
+        // an edit of blit's own, the control may hold its text until the next build
+        if let Some(id) = host.ime.owned_field() {
+            host.forms.sync.edited(id);
+        }
         if event.is_composing() {
             return;
         }
@@ -430,7 +434,12 @@ fn text(host: &Shared, textarea: &web_sys::HtmlElement, release: &str) {
         }
         host.key_handled = false;
     });
-    listen::<web_sys::CompositionEvent>(textarea, "compositionstart", host, |host, _| host.ime.composing = true);
+    listen::<web_sys::CompositionEvent>(textarea, "compositionstart", host, |host, _| {
+        host.ime.composing = true;
+        if let Some(id) = host.ime.owned_field() {
+            host.forms.sync.edited(id);
+        }
+    });
     listen::<web_sys::CompositionEvent>(textarea, "compositionupdate", host, |host, event| {
         host.push_input(Input::Composition {
             text: event.data().unwrap_or_default(),
@@ -439,6 +448,9 @@ fn text(host: &Shared, textarea: &web_sys::HtmlElement, release: &str) {
     });
     listen::<web_sys::CompositionEvent>(textarea, "compositionend", host, |host, event| {
         host.ime.composing = false;
+        if let Some(id) = host.ime.owned_field() {
+            host.forms.sync.edited(id);
+        }
         host.push_input(Input::Composition {
             text: String::new(),
             cursor: None,

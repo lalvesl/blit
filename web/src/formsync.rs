@@ -122,6 +122,9 @@ pub struct ValueSync {
     seen: HashMap<Id, Seen>,
     /// fields the browser announced a fill for, which may change even while an input method owns them
     announced: HashSet<Id>,
+    /// fields with an edit blit handles itself (a `beforeinput`, a composition) that the next build has not applied,
+    /// the control may hold its text meanwhile
+    edited: HashSet<Id>,
 }
 
 impl ValueSync {
@@ -139,6 +142,22 @@ impl ValueSync {
     pub fn forget(&mut self, id: Id) {
         self.seen.remove(&id);
         self.announced.remove(&id);
+        self.edited.remove(&id);
+    }
+
+    /// an edit of the control that blit handles itself arrived, typing, a paste or a composition, so a value the
+    /// control holds until the next build is not an external one
+    pub fn edited(&mut self, id: Id) {
+        self.edited.insert(id);
+    }
+
+    /// the text blit takes for an `input` or `change` event of the control, which an extension that fills the focused
+    /// field sends without the browser announcing it. `owned` is whether the input method holds the control
+    ///
+    /// an event that no edit of blit's own came before is a fill, whichever field has the focus
+    pub fn dom_event(&mut self, id: Id, dom: &str, owned: bool) -> Option<String> {
+        let held = owned && self.edited.contains(&id);
+        self.dom_changed(id, dom, held)
     }
 
     /// whether the control must be written `blit`, the value of the field in this build
@@ -148,7 +167,12 @@ impl ValueSync {
         let Some(seen) = self.seen.get_mut(&id) else {
             return false;
         };
-        if composing || seen.blit == blit {
+        if composing {
+            return false;
+        }
+        // the build applied what blit handled
+        self.edited.remove(&id);
+        if seen.blit == blit {
             return false;
         }
         seen.blit = blit.to_owned();
@@ -397,6 +421,45 @@ mod tests {
         sync.forget(id(1));
         sync.created(id(1), "");
         assert_eq!(sync.dom_changed(id(1), "x", true), None);
+    }
+
+    #[test]
+    fn typing_handled_by_blit_is_not_written_twice() {
+        let mut sync = ValueSync::default();
+        sync.created(id(1), "ab");
+        // beforeinput was cancelled, the control keeps its text and no input event follows
+        sync.edited(id(1));
+        assert_eq!(sync.dom_event(id(1), "ab", true), None);
+        assert!(sync.blit_changed(id(1), "abc", false));
+        sync.wrote(id(1), "abc");
+        assert_eq!(sync.dom_event(id(1), "abc", true), None);
+        assert_eq!(sync.dom_changed(id(1), "abc", true), None);
+    }
+
+    #[test]
+    fn a_composition_commit_is_not_an_external_fill() {
+        let mut sync = ValueSync::default();
+        sync.created(id(1), "ab");
+        sync.edited(id(1));
+        assert_eq!(sync.dom_event(id(1), "abXY", true), None);
+        // the build applies it and the edit is over
+        assert!(sync.blit_changed(id(1), "abXY", false));
+        sync.wrote(id(1), "abXY");
+        assert_eq!(sync.dom_event(id(1), "abXY", true), None);
+    }
+
+    #[test]
+    fn an_unannounced_fill_of_the_owned_field_reaches_blit() {
+        let mut sync = ValueSync::default();
+        sync.created(id(1), "");
+        // a password manager extension sets the value and sends input, no announcement and no edit of blit's
+        assert_eq!(sync.dom_event(id(1), "hunter2", true), Some("hunter2".into()));
+        assert_eq!(sync.dom_event(id(1), "hunter2", true), None);
+        // once the build applied an edit, a later extension fill still counts
+        sync.edited(id(1));
+        assert!(sync.blit_changed(id(1), "hunter2x", false));
+        sync.wrote(id(1), "hunter2x");
+        assert_eq!(sync.dom_event(id(1), "other", true), Some("other".into()));
     }
 
     #[test]
