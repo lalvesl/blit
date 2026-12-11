@@ -665,6 +665,14 @@ impl<C: Context> Tree<C> {
             .min()
     }
 
+    /// whether a widget that takes a zoom gesture (see [`Interact::ZOOM`]) holds `position` in the latest layout
+    ///
+    /// clipping, inert subtrees and widgets painted over it count, so a host can decide at once whether to
+    /// keep ctrl and wheel from zooming the page
+    pub fn zoom_at(&self, position: Point<C::Scalar>) -> bool {
+        self.interaction.zoom_at(position, &self.nodes)
+    }
+
     pub fn request_frame(&mut self) {
         self.frame_requested = true;
     }

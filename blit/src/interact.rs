@@ -59,6 +59,11 @@ pub trait Interact<C: Context>: Copy + 'static {
     /// the result returned to your widget
     type Response: Copy + 'static;
 
+    /// whether this interaction takes a zoom gesture, a wheel turned with ctrl or super held and a pinch
+    ///
+    /// a host that leaves ctrl and wheel to the browser's page zoom asks [`crate::Tree::zoom_at`] where to take it
+    const ZOOM: bool = false;
+
     /// update your state for this input and return the result
     ///
     /// the first call has no input or contacts
@@ -92,6 +97,8 @@ pub struct ScrollEvent {
     pub phase: Phase,
     pub delta: Point<f32>,
     pub continuous: bool,
+    /// the modifier keys held for this event, ctrl or super with a wheel asks to zoom
+    pub modifiers: input::Modifiers,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -230,6 +237,7 @@ impl<'a, T: Scalar> InteractCx<'a, T> {
             phase: Phase::Cancelled,
             delta: Point::ZERO,
             continuous: true,
+            modifiers: input::Modifiers::NONE,
         }))
     }
 
@@ -373,7 +381,7 @@ impl<T: Scalar> InteractionState<T> {
             *response = config.update(state, cx);
         }
 
-        let kind = self.kinds.register(TypeId::of::<K>(), update::<T, C, K>);
+        let kind = self.kinds.register(TypeId::of::<K>(), update::<T, C, K>, K::ZOOM);
         match self.kinds.find(id, Some(kind)) {
             Ok(index) => {
                 self.kinds.mark_requested(index);
@@ -508,7 +516,7 @@ impl<T: Scalar> InteractionState<T> {
                 delta,
                 phase,
                 continuous,
-                ..
+                modifiers,
             } => {
                 self.mouse_position = Some(position);
                 let previous = self.scroll.filter(|scroll| scroll.active);
@@ -539,6 +547,7 @@ impl<T: Scalar> InteractionState<T> {
                             delta
                         },
                         continuous,
+                        modifiers,
                     }),
                     active: continuous && matches!(phase, ScrollPhase::Started | ScrollPhase::Moved),
                     cancelled: previous
@@ -558,6 +567,7 @@ impl<T: Scalar> InteractionState<T> {
                         phase: Phase::Cancelled,
                         delta: Point::ZERO,
                         continuous: true,
+                        modifiers: input::Modifiers::NONE,
                     });
                 }
             }
@@ -625,6 +635,20 @@ impl<T: Scalar> InteractionState<T> {
             scroll.cancelled = None;
         }
         !keyboard_claimed
+    }
+
+    /// whether a widget with a zoom interaction holds `position`, going by the latest layout, clips and overlays
+    pub fn zoom_at(&self, position: Point<T>, nodes: &[StoredNode]) -> bool {
+        let Some(hit) = hit(&self.hits, &self.clips, position) else {
+            return false;
+        };
+        self.kinds.slots.iter().any(|slot| {
+            self.kinds.kinds[slot.kind as usize].zoom
+                && slot.node <= hit.node
+                && nodes
+                    .get(slot.node as usize)
+                    .is_some_and(|stored| hit.node <= stored.subtree_end)
+        })
     }
 
     pub fn contact_position(&self, id: ContactId) -> Option<Point<T>> {
@@ -935,7 +959,12 @@ struct Kinds<T> {
 
 impl<T> Kinds<T> {
     #[inline(never)]
-    fn register(&mut self, type_id: TypeId, update: fn(&mut Kinds<T>, usize, &mut InteractCx<'_, T>)) -> u16 {
+    fn register(
+        &mut self,
+        type_id: TypeId,
+        update: fn(&mut Kinds<T>, usize, &mut InteractCx<'_, T>),
+        zoom: bool,
+    ) -> u16 {
         let kind = self
             .kinds
             .iter()
@@ -945,6 +974,7 @@ impl<T> Kinds<T> {
                 self.kinds.push(Kind {
                     type_id,
                     update,
+                    zoom,
                     free: None,
                 });
                 self.kinds.len() - 1
@@ -1058,6 +1088,8 @@ struct Slot {
 struct Kind<T> {
     type_id: TypeId,
     update: fn(&mut Kinds<T>, usize, &mut InteractCx<'_, T>),
+    // takes ctrl and wheel or a pinch, see `Interact::ZOOM`
+    zoom: bool,
     // dead cells of this kind linked by byte offset plus one
     free: Option<NonZeroU32>,
 }
