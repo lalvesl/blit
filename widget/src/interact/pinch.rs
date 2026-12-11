@@ -9,7 +9,7 @@ builder! {
     /// a second finger landing on the widget takes both fingers, so the page does not scroll under them
     /// and a drag or press of this widget's own stops. a finger already captured by another widget stays
     /// with it, so a gesture starts when both fingers land before either moves far. one finger alone is
-    /// left to whoever wants it, and the remaining finger of a pinch stays here and pans until it lifts.
+    /// left to whoever wants it, and the remaining finger of a pinch stays here, doing nothing, until it lifts, so a single finger never pans.
     ///
     /// ctrl or super with a wheel is taken only here, so an ancestor's scroll does not see it. a wheel
     /// without them is not taken, its [`Response::plain_wheel`] tells the widget to hint at the shortcut.
@@ -213,7 +213,7 @@ impl Interact {
             ..Response::default()
         };
         // only the same fingers as before have a movement to report
-        if before == count && !joined {
+        if before == count && count == 2 && !joined {
             let (was_x, was_y) = centre(&previous);
             response.pan = Point::new(T::from_f32(x - was_x), T::from_f32(y - was_y));
             if let ([Some(a), Some(b)], [Some(c), Some(d)]) = (kept, previous) {
@@ -292,11 +292,11 @@ mod tests {
         next(pointer(Some(1), Move, 60.0, 70.0));
         let panned = next(pointer(Some(2), Move, 140.0, 70.0));
         assert!(panned.0.pan.y == 10.0 && panned.0.pan.x == 10.0, "{panned:?}");
-        // lifting one finger leaves the other panning
+        // lifting one finger leaves the other held but still
         let lifted = next(pointer(Some(1), Up, 60.0, 70.0));
         assert!(lifted.0.active && lifted.0.fingers == 1 && lifted.0.pan == Point::ZERO);
         let tail = next(pointer(Some(2), Move, 150.0, 70.0));
-        assert!(tail.0.fingers == 1 && tail.0.pan == Point::new(10.0, 0.0) && tail.0.scale == 1.0);
+        assert!(tail.0.fingers == 1 && !tail.0.changed());
         let done = next(pointer(Some(2), Up, 150.0, 70.0));
         assert!(done.0.deactivated && !done.0.active);
         assert_eq!(next(Input::None).0, Response::default());
