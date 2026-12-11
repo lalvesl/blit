@@ -2,6 +2,7 @@ pub mod action;
 pub mod drag;
 pub mod focus;
 pub mod keyboard;
+pub mod pinch;
 pub mod press;
 pub mod scroll;
 
@@ -28,6 +29,11 @@ pub fn focus() -> focus::Interact {
 /// use [`keyboard::Interact::require_focus`] to require this widget to have focus.
 pub fn keyboard<F: keyboard::Handler>(handler: F) -> keyboard::Interact<F> {
     keyboard::Interact::new(handler)
+}
+
+/// zoom and pan from two fingers or ctrl and wheel, see [`pinch::Interact`]
+pub fn pinch() -> pinch::Interact {
+    pinch::Interact::new()
 }
 
 pub fn scroll() -> scroll::Interact {
