@@ -297,11 +297,11 @@ impl Forms {
                 set_value(&element, &field.value);
                 self.sync.created(field.id, &value_of(&element));
                 // the control holds what the browser read back, which is not always the text blit has
-                self.sync.blit_changed(field.id, &field.value, false);
+                self.sync.blit_changed(field.id, &field.value, false, &field.value);
                 self.sync.wrote(field.id, &value_of(&element));
             } else if self
                 .sync
-                .blit_changed(field.id, &field.value, composing == Some(field.id))
+                .blit_changed(field.id, &field.value, composing == Some(field.id), &value_of(&element))
             {
                 if value_of(&element) != field.value {
                     set_value(&element, &field.value);
@@ -332,14 +332,11 @@ impl Forms {
     /// what the controls hold that blit does not
     ///
     /// browsers fill controls without an event we can rely on, so frames keep looking while `watch` runs. `owned` is the
-    /// field the input method holds, whose text blit has not caught up with, a fill announced for it still counts
+    /// field the input method holds, whose text blit has not caught up with, a fill announced for it still counts, and so does one that arrives once the field's edit is applied
     pub fn changes(&mut self, owned: Option<Id>) -> Vec<(Id, String)> {
         let mut changes = Vec::new();
         for (&id, control) in &self.controls {
-            if let Some(text) = self
-                .sync
-                .dom_changed(id, &value_of(&control.element), owned == Some(id))
-            {
+            if let Some(text) = self.sync.dom_event(id, &value_of(&control.element), owned == Some(id)) {
                 changes.push((id, text));
             }
         }

@@ -443,7 +443,7 @@ fn text(host: &Shared, textarea: &web_sys::HtmlElement, release: &str) {
     listen::<web_sys::CompositionEvent>(textarea, "compositionstart", host, |host, _| {
         host.ime.composing = true;
         if let Some(id) = host.ime.owned_field() {
-            host.forms.sync.edited(id);
+            host.forms.sync.composed(id);
         }
     });
     listen::<web_sys::CompositionEvent>(textarea, "compositionupdate", host, |host, event| {
@@ -455,7 +455,7 @@ fn text(host: &Shared, textarea: &web_sys::HtmlElement, release: &str) {
     listen::<web_sys::CompositionEvent>(textarea, "compositionend", host, |host, event| {
         host.ime.composing = false;
         if let Some(id) = host.ime.owned_field() {
-            host.forms.sync.edited(id);
+            host.forms.sync.composed(id);
         }
         host.push_input(Input::Composition {
             text: String::new(),

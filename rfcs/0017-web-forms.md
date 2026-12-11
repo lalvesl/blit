@@ -93,8 +93,11 @@ what a manager fills. Nothing is collected unless an input opts in.
   build that applies the commit writes blit's text back to the control. An extension that fills the focused field
   sets the value and sends `input` without that announcement, so an `input` or `change` event on the owned control is
   an external fill unless an edit of blit's own came before it: `beforeinput`, `compositionstart` and `compositionend`
-  mark the field as edited, and the next build that applies blit's text clears the mark. The poll still skips the
-  owned control, only events and announcements reach it.
+  mark the field as edited, and the next build that applies blit's text clears the mark. While the mark is set the poll skips the
+  owned control; once a build cleared it the poll treats the control like any other, so a fill that arrived while it was
+  set is still picked up within the watch. A build that ends a composition's edit also reconciles: text the input
+  method left in the control that blit dropped (a cancelled composition that could not be cancelled in the control) is
+  overwritten with blit's value, so a later `change` on blur cannot bring it back.
 - **DOM churn.** A control remembers the attributes and the placement it was last given and a frame writes only the
   difference.
 - **Events during a frame.** A focus or composition event the browser dispatches while a frame runs (the host is

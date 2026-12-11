@@ -125,6 +125,8 @@ pub struct ValueSync {
     /// fields with an edit blit handles itself (a `beforeinput`, a composition) that the next build has not applied,
     /// the control may hold its text meanwhile
     edited: HashSet<Id>,
+    /// the part of `edited` that involves a composition, whose text the control may keep although blit dropped it
+    composed: HashSet<Id>,
 }
 
 impl ValueSync {
@@ -143,6 +145,13 @@ impl ValueSync {
         self.seen.remove(&id);
         self.announced.remove(&id);
         self.edited.remove(&id);
+        self.composed.remove(&id);
+    }
+
+    /// a composition started or ended in the control, an edit that may leave text in it that blit does not keep
+    pub fn composed(&mut self, id: Id) {
+        self.edited.insert(id);
+        self.composed.insert(id);
     }
 
     /// an edit of the control that blit handles itself arrived, typing, a paste or a composition, so a value the
@@ -160,10 +169,14 @@ impl ValueSync {
         self.dom_changed(id, dom, held)
     }
 
-    /// whether the control must be written `blit`, the value of the field in this build
+    /// whether the control must be written `blit`, the value of the field in this build, `dom` is what the control
+    /// holds
     ///
-    /// a composition owns the control's text until it ends, a change blit made meanwhile is kept for after
-    pub fn blit_changed(&mut self, id: Id, blit: &str, composing: bool) -> bool {
+    /// a composition owns the control's text until it ends, a change blit made meanwhile is kept for after. the build
+    /// that ends a composition's edit also reconciles: text the input method left in the control that blit dropped (a
+    /// cancelled composition) is written over, so a later `change` cannot bring it back. an edit of another kind
+    /// leaves the control to the poll, which takes a fill that arrived while the field was marked
+    pub fn blit_changed(&mut self, id: Id, blit: &str, composing: bool, dom: &str) -> bool {
         let Some(seen) = self.seen.get_mut(&id) else {
             return false;
         };
@@ -172,7 +185,8 @@ impl ValueSync {
         }
         // the build applied what blit handled
         self.edited.remove(&id);
-        if seen.blit == blit {
+        let reconcile = self.composed.remove(&id) && dom != blit;
+        if seen.blit == blit && !reconcile {
             return false;
         }
         seen.blit = blit.to_owned();
@@ -329,20 +343,20 @@ mod tests {
     fn blit_edits_are_written_once() {
         let mut sync = ValueSync::default();
         sync.created(id(1), "");
-        assert!(!sync.blit_changed(id(1), "", false));
-        assert!(sync.blit_changed(id(1), "a", false));
+        assert!(!sync.blit_changed(id(1), "", false, ""));
+        assert!(sync.blit_changed(id(1), "a", false, "a"));
         sync.wrote(id(1), "a");
-        assert!(!sync.blit_changed(id(1), "a", false));
+        assert!(!sync.blit_changed(id(1), "a", false, "a"));
         // an unknown field is not ours to write
-        assert!(!sync.blit_changed(id(2), "a", false));
+        assert!(!sync.blit_changed(id(2), "a", false, "a"));
     }
 
     #[test]
     fn a_composition_keeps_the_control() {
         let mut sync = ValueSync::default();
         sync.created(id(1), "");
-        assert!(!sync.blit_changed(id(1), "x", true));
-        assert!(sync.blit_changed(id(1), "x", false));
+        assert!(!sync.blit_changed(id(1), "x", true, "x"));
+        assert!(sync.blit_changed(id(1), "x", false, "x"));
         sync.wrote(id(1), "x");
         assert_eq!(sync.dom_changed(id(1), "xy", true), None);
         assert_eq!(sync.dom_changed(id(1), "xy", false), Some("xy".into()));
@@ -358,7 +372,7 @@ mod tests {
         );
         assert_eq!(sync.dom_changed(id(1), "ada@example.com", false), None);
         // blit now holds it, so it is not written back
-        assert!(!sync.blit_changed(id(1), "ada@example.com", false));
+        assert!(!sync.blit_changed(id(1), "ada@example.com", false, "ada@example.com"));
     }
 
     #[test]
@@ -367,7 +381,7 @@ mod tests {
         sync.created(id(1), "");
         assert_eq!(sync.dom_changed(id(1), "toolong", false), Some("toolong".into()));
         // blit kept "tool" because of the maximum length
-        assert!(sync.blit_changed(id(1), "tool", false));
+        assert!(sync.blit_changed(id(1), "tool", false, "tool"));
         sync.wrote(id(1), "tool");
         assert_eq!(sync.dom_changed(id(1), "tool", false), None);
     }
@@ -377,17 +391,17 @@ mod tests {
         let mut sync = ValueSync::default();
         sync.created(id(1), "");
         // the control trims what it is given, which is what it reads back
-        assert!(sync.blit_changed(id(1), "a ", false));
+        assert!(sync.blit_changed(id(1), "a ", false, "a "));
         sync.wrote(id(1), "a");
         assert_eq!(sync.dom_changed(id(1), "a", false), None);
-        assert!(!sync.blit_changed(id(1), "a ", false));
+        assert!(!sync.blit_changed(id(1), "a ", false, "a "));
     }
 
     #[test]
     fn a_dom_value_equal_to_blits_is_not_an_edit() {
         let mut sync = ValueSync::default();
         sync.created(id(1), "");
-        assert!(sync.blit_changed(id(1), "a", false));
+        assert!(sync.blit_changed(id(1), "a", false, "a"));
         // the control reads back before the write was recorded
         assert_eq!(sync.dom_changed(id(1), "a", false), None);
     }
@@ -400,7 +414,7 @@ mod tests {
         // at the control first
         assert_eq!(sync.dom_changed(id(1), "abXY", true), None);
         // the build applied the commit, blit's text goes back to the control and the sides agree
-        assert!(sync.blit_changed(id(1), "abXY", false));
+        assert!(sync.blit_changed(id(1), "abXY", false, "abXY"));
         sync.wrote(id(1), "abXY");
         assert_eq!(sync.dom_changed(id(1), "abXY", true), None);
         assert_eq!(sync.dom_changed(id(1), "abXY", false), None);
@@ -430,7 +444,7 @@ mod tests {
         // beforeinput was cancelled, the control keeps its text and no input event follows
         sync.edited(id(1));
         assert_eq!(sync.dom_event(id(1), "ab", true), None);
-        assert!(sync.blit_changed(id(1), "abc", false));
+        assert!(sync.blit_changed(id(1), "abc", false, "abc"));
         sync.wrote(id(1), "abc");
         assert_eq!(sync.dom_event(id(1), "abc", true), None);
         assert_eq!(sync.dom_changed(id(1), "abc", true), None);
@@ -443,7 +457,7 @@ mod tests {
         sync.edited(id(1));
         assert_eq!(sync.dom_event(id(1), "abXY", true), None);
         // the build applies it and the edit is over
-        assert!(sync.blit_changed(id(1), "abXY", false));
+        assert!(sync.blit_changed(id(1), "abXY", false, "abXY"));
         sync.wrote(id(1), "abXY");
         assert_eq!(sync.dom_event(id(1), "abXY", true), None);
     }
@@ -457,9 +471,49 @@ mod tests {
         assert_eq!(sync.dom_event(id(1), "hunter2", true), None);
         // once the build applied an edit, a later extension fill still counts
         sync.edited(id(1));
-        assert!(sync.blit_changed(id(1), "hunter2x", false));
+        assert!(sync.blit_changed(id(1), "hunter2x", false, "hunter2x"));
         sync.wrote(id(1), "hunter2x");
         assert_eq!(sync.dom_event(id(1), "other", true), Some("other".into()));
+    }
+
+    #[test]
+    fn a_fill_while_marked_is_taken_after_the_mark_clears() {
+        let mut sync = ValueSync::default();
+        sync.created(id(1), "ab");
+        sync.edited(id(1));
+        // an extension fills while blit's own edit is pending, the poll leaves it
+        assert_eq!(sync.dom_event(id(1), "hunter2", true), None);
+        // the build applies the edit, which left the text as it was, and clears the mark without touching the control
+        assert!(!sync.blit_changed(id(1), "ab", false, "hunter2"));
+        assert_eq!(sync.dom_event(id(1), "hunter2", true), Some("hunter2".into()));
+        assert_eq!(sync.dom_event(id(1), "hunter2", true), None);
+    }
+
+    #[test]
+    fn a_composition_commit_in_the_watch_window_gives_no_text() {
+        let mut sync = ValueSync::default();
+        sync.created(id(1), "ab");
+        sync.composed(id(1));
+        assert_eq!(sync.dom_event(id(1), "abXY", true), None);
+        // the build applies the commit and writes it back, the poll after it agrees
+        assert!(sync.blit_changed(id(1), "abXY", false, "abXY"));
+        sync.wrote(id(1), "abXY");
+        assert_eq!(sync.dom_event(id(1), "abXY", true), None);
+    }
+
+    #[test]
+    fn a_cancelled_composition_does_not_leave_its_text() {
+        let mut sync = ValueSync::default();
+        sync.created(id(1), "ab");
+        sync.composed(id(1));
+        // a composition that could not be cancelled left "X", blit kept "ab"
+        assert_eq!(sync.dom_event(id(1), "abX", true), None);
+        assert!(sync.blit_changed(id(1), "ab", false, "abX"));
+        sync.wrote(id(1), "ab");
+        assert_eq!(sync.dom_event(id(1), "ab", true), None);
+        // a change on blur carries the control's value, which is blit's
+        assert_eq!(sync.dom_event(id(1), "ab", false), None);
+        assert!(!sync.blit_changed(id(1), "ab", false, "ab"));
     }
 
     #[test]
