@@ -42,10 +42,13 @@ impl<T: Scalar> Resize<'_, T> {
         let state = self.state;
         let previous = ui.area();
         let scope = ui.scope();
-        let mut grip_input = |key: u8, edge| {
+        let mut grip_input = |key: u8, edge, axis: Option<Axis>| {
             let id = ui.resolve(scope, key);
             let mut part = ui.node(id);
-            let (press, drag) = (part.interact(interact::press()), part.interact(interact::drag()));
+            let (press, drag) = (
+                part.interact(interact::press()),
+                part.interact(interact::drag().axis(axis)),
+            );
             let grip = ResizeGrip {
                 edge,
                 hovered: press.hovered,
@@ -53,9 +56,9 @@ impl<T: Scalar> Resize<'_, T> {
             };
             (grip, drag.delta)
         };
-        let (right, right_delta) = grip_input(1, ResizeEdge::Right);
-        let (bottom, bottom_delta) = grip_input(2, ResizeEdge::Bottom);
-        let (corner, corner_delta) = grip_input(3, ResizeEdge::Corner);
+        let (right, right_delta) = grip_input(1, ResizeEdge::Right, Some(Axis::Horizontal));
+        let (bottom, bottom_delta) = grip_input(2, ResizeEdge::Bottom, Some(Axis::Vertical));
+        let (corner, corner_delta) = grip_input(3, ResizeEdge::Corner, None);
         let delta = Size::new(right_delta.x + corner_delta.x, bottom_delta.y + corner_delta.y);
         if delta != Size::ZERO {
             let base = previous.map(|area| area.size()).or(state.size).unwrap_or(Size::ZERO);

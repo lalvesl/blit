@@ -51,7 +51,10 @@ impl<T: Scalar> Split<'_, T> {
         let divider_id = ui.resolve(scope, DIVIDER);
         let (press, drag, action, nudge) = {
             let mut part = ui.node(divider_id);
-            let (press, drag) = (part.interact(interact::press()), part.interact(interact::drag()));
+            let (press, drag) = (
+                part.interact(interact::press()),
+                part.interact(interact::drag().axis(axis)),
+            );
             part.interact(interact::focus());
             let nudge = part.interact(interact::keyboard(move |event| nudge(axis, event)).require_focus(true));
             (press, drag, part.action().cloned(), nudge)
