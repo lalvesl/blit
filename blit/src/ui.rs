@@ -403,6 +403,11 @@ impl<'ui, C: Context> Ui<'ui, C> {
         self.tree.interaction.contact_position(id)
     }
 
+    /// whether a contact is a mouse button or a finger, as long as [`Self::contact_position`] has it
+    pub fn contact_source(&self, id: ContactId) -> Option<ContactSource> {
+        self.tree.interaction.contact_source(id)
+    }
+
     /// this frame's input regardless of focus or claims
     ///
     /// handle keyboard shortcuts through an interaction to respect input routing.

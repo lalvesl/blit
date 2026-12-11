@@ -631,6 +631,13 @@ impl<T: Scalar> InteractionState<T> {
             .map(|contact| contact.position)
     }
 
+    pub fn contact_source(&self, id: ContactId) -> Option<ContactSource> {
+        self.contacts
+            .iter()
+            .find(|contact| contact.id == id)
+            .map(|contact| contact.source)
+    }
+
     fn press(&mut self, source: ContactSource, position: Point<T>, time: Duration) {
         for index in 0..self.contacts.len() {
             if self.contacts[index].source == source {
