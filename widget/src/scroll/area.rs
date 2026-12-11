@@ -34,21 +34,39 @@ impl<'state, T: Scalar> Scroll<'state, T> {
             floating,
         } = self;
         let parts = ui.scope();
+        let covered = covered_end(&ui, axis);
+        state.end_inset = covered;
         let (thumb_active, viewport_known) = update(state, &mut ui, parts, axis, scroll_speed, inertia_friction);
         if let Some(Action::SetNumber(offset)) = ui.action() {
             state.scroll_to(T::from_f32(*offset as f32).max(T::ZERO));
         }
-        // a focus change reveals the focused node wherever it is
-        if ui.focus_moved()
+        // a focus change reveals the focused node wherever it is, and so does a change of the visible area
+        // while it holds focus, such as a soft keyboard opening over it. the layout takes a few builds to
+        // follow such a change, so the reveal repeats until it has
+        if ui.visible_area_changed() && ui.focus_within().is_some() {
+            state.reveal_frames = REVEAL_FRAMES;
+        }
+        if (ui.focus_moved() || state.reveal_frames > 0)
             && let Some(focused) = ui.focus_within()
         {
+            let margin = if covered > T::ZERO || state.reveal_frames > 0 {
+                T::from_f32(REVEAL_MARGIN)
+            } else {
+                T::ZERO
+            };
             let content_id = ui.resolve(parts, CONTENT);
-            let content = ui.node(content_id).area();
-            if let Some(content) = content
+            if let Some(content) = ui.node(content_id).area()
                 && let Some(node) = ui.node(focused).area()
             {
-                state.scroll_to(reveal_offset(state, axis, content, node));
+                let extent = (state.viewport_extent - covered).max(T::ZERO);
+                state.scroll_to(reveal_offset(state, axis, content, node, extent, margin));
             }
+            if state.reveal_frames > 0 {
+                state.reveal_frames -= 1;
+                ui.request_frame();
+            }
+        } else {
+            state.reveal_frames = 0;
         }
         let reveal = match state.request.target {
             Goal::Node(target) => Some(target),
@@ -75,6 +93,7 @@ impl<'state, T: Scalar> Scroll<'state, T> {
             axis,
             offset,
             viewport_extent: state.viewport_extent,
+            end_inset: covered,
             scrollbar: Scrollbar {
                 minimum: minimum_thumb_extent,
                 floating,
@@ -124,7 +143,14 @@ impl<'ui, C: Context> ScrollContent<'_, 'ui, C> {
         }
         match (self.reveal, revealed) {
             (Some(_), Some((content, node))) => {
-                self.state.request.target = Goal::Offset(reveal_offset(self.state, self.axis, content, node));
+                self.state.request.target = Goal::Offset(reveal_offset(
+                    self.state,
+                    self.axis,
+                    content,
+                    node,
+                    self.state.viewport_extent,
+                    C::Scalar::ZERO,
+                ));
                 animate(self.state, &mut self.viewport, self.animation, self.viewport_known);
                 if self.state.offset != self.offset {
                     self.viewport.request_frame();
@@ -171,12 +197,36 @@ impl<C: Context> ScrollBar<'_, C> {
     }
 }
 
-/// the offset that moves the least to bring `node` into view, from previous layout areas
-fn reveal_offset<T: Scalar>(state: &ScrollState<T>, axis: Axis, content: Rect<T>, node: Rect<T>) -> T {
+/// how much room to leave around a node revealed because the visible area changed
+const REVEAL_MARGIN: f32 = 16.0;
+
+/// builds a reveal repeats for after the visible area changed
+const REVEAL_FRAMES: u8 = 4;
+
+/// how far the end of the viewport lies below the visible area, along the scroll axis
+fn covered_end<T: Scalar, C: Context<Scalar = T>>(ui: &Ui<'_, C>, axis: Axis) -> T {
+    let (Axis::Vertical, Some(area)) = (axis, ui.area()) else {
+        return T::ZERO;
+    };
+    let visible = ui.visible_area();
+    let covered = (area.y + area.height) - (visible.y + visible.height);
+    covered.clamp(T::ZERO, area.height)
+}
+
+/// the offset that moves the least to bring `node` and its `margin` into a viewport of `extent`, from
+/// previous layout areas
+fn reveal_offset<T: Scalar>(
+    state: &ScrollState<T>,
+    axis: Axis,
+    content: Rect<T>,
+    node: Rect<T>,
+    extent: T,
+    margin: T,
+) -> T {
     let start = match axis {
         Axis::Horizontal => node.x - content.x,
         Axis::Vertical => node.y - content.y,
-    };
-    let end = start.endpoint(axis.extent(node.size()));
-    state.offset.clamp((end - state.viewport_extent).min(start), start)
+    } - margin;
+    let end = start.endpoint(axis.extent(node.size()) + margin + margin);
+    state.offset.clamp((end - extent).min(start), start)
 }

@@ -193,8 +193,12 @@ pub trait Paint<T>: Context {
 
 builder! {
     #[derive(Clone, Copy, Debug, PartialEq)]
-    pub struct FrameInfo<T> {
+    pub struct FrameInfo<T: Scalar> {
         new(size: Size<T>),
+        /// the height at the bottom of the screen that something else covers, such as a soft keyboard
+        ///
+        /// see [`Ui::visible_area`]. a host that resizes the screen for the keyboard leaves it zero
+        obscured_bottom: T = T::ZERO,
     }
 }
 
@@ -336,6 +340,10 @@ pub struct Tree<C: Context> {
     preferences: Preferences,
     time: Duration,
     screen: Rect<C::Scalar>,
+    /// the height at the bottom of `screen` that a soft keyboard or another host overlay covers
+    obscured_bottom: C::Scalar,
+    /// the screen size or the obscured height changed in this build
+    visible_changed: bool,
 
     //
     // flags, grouped at the end to avoid padding under repr(C)
@@ -390,6 +398,8 @@ impl<C: Context> Default for Tree<C> {
             preferences: Preferences::default(),
             time: Duration::ZERO,
             screen: Rect::default(),
+            obscured_bottom: C::Scalar::ZERO,
+            visible_changed: false,
 
             has_custom_order: false,
             has_clips: false,
@@ -478,6 +488,7 @@ impl<C: Context> Tree<C> {
                 core::mem::take(&mut self.settle)
                     && !self.has_pending_redraw()
                     && self.screen.size() == info.size
+                    && self.obscured_bottom == info.obscured_bottom
                     && self.next_timer_deadline().is_none_or(|deadline| deadline > time)
             }
             _ => false,
@@ -523,6 +534,8 @@ impl<C: Context> Tree<C> {
         self.time = time;
         let size = info.size;
         self.resized = self.screen.size() != size;
+        self.visible_changed = self.resized || self.obscured_bottom != info.obscured_bottom;
+        self.obscured_bottom = info.obscured_bottom;
         self.screen = Rect::new(C::Scalar::ZERO, C::Scalar::ZERO, size.width, size.height);
         for animation in &mut self.animations {
             animation.seen = false;

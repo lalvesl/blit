@@ -49,6 +49,9 @@ pub struct Host {
     pub pixels_per_css: f64,
     /// the canvas size in device pixels as the resize observer last reported it
     pub device_size: Option<(u32, u32)>,
+    /// the height at the bottom of the canvas that a soft keyboard covers without resizing the page, in logical
+    /// pixels, which the app sees as [`Ui::visible_area`]
+    obscured_bottom: f32,
     pub modifiers: Modifiers,
     /// command is the shortcut modifier
     pub apple: bool,
@@ -117,6 +120,7 @@ impl Host {
             queries: Vec::new(),
             pixels_per_css: 1.0,
             device_size: None,
+            obscured_bottom: 0.0,
             modifiers: Modifiers::NONE,
             apple,
             frame_pending: false,
@@ -166,6 +170,31 @@ impl Host {
         }
         self.ratio = ratio as f32;
         self.sync_scales();
+        let obscured = self.read_obscured(&css);
+        if obscured != self.obscured_bottom {
+            self.obscured_bottom = obscured;
+            self.tree.request_frame();
+        }
+    }
+
+    /// how much of the canvas lies below the visual viewport, in logical pixels
+    ///
+    /// a browser that resizes the layout viewport for the keyboard (`interactive-widget=resizes-content`) shrinks
+    /// the canvas instead, so this stays zero there. a pinch zoom shrinks the visual viewport too, which is no
+    /// keyboard, so it counts only at scale one
+    fn read_obscured(&self, canvas: &web_sys::DomRect) -> f32 {
+        let Some(viewport) = self.window.visual_viewport() else {
+            return 0.0;
+        };
+        if (viewport.scale() - 1.0).abs() > 0.01 {
+            return 0.0;
+        }
+        let visible_bottom = viewport.offset_top() + viewport.height();
+        let covered = (canvas.bottom() - visible_bottom).clamp(0.0, canvas.height());
+        if covered < 1.0 || !covered.is_finite() {
+            return 0.0;
+        }
+        (covered * self.pixels_per_css / f64::from(self.scale)) as f32
     }
 
     /// applies the scales the app set on the context, the zoom multiplies the device pixel ratio and the text scale
@@ -333,7 +362,8 @@ impl Host {
             return;
         }
         let (width, height) = (self.canvas.width(), self.canvas.height());
-        let info = FrameInfo::new(Size::new(width as f32 / self.scale, height as f32 / self.scale));
+        let info = FrameInfo::new(Size::new(width as f32 / self.scale, height as f32 / self.scale))
+            .obscured_bottom(self.obscured_bottom);
         let no_input = self.inputs.is_empty().then_some(Input::None);
         self.context.renderer.reset_frame();
         let inputs = std::mem::take(&mut self.inputs);

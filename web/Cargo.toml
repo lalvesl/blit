@@ -64,6 +64,7 @@ web-sys = { version = "0.3", features = [
     "VisibilityState",
     "WheelEvent",
     "Text",
+    "VisualViewport",
     "Window",
 ] }
 

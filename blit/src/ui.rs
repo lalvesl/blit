@@ -415,6 +415,20 @@ impl<'ui, C: Context> Ui<'ui, C> {
         self.tree.screen
     }
 
+    /// the part of the screen the user can see, without what a soft keyboard or another host overlay covers
+    ///
+    /// the host supplies the covered height as [`FrameInfo`](crate::FrameInfo)`::obscured_bottom`
+    pub fn visible_area(&self) -> Rect<C::Scalar> {
+        let screen = self.tree.screen;
+        let height = (screen.height - self.tree.obscured_bottom).max(C::Scalar::ZERO);
+        Rect::new(screen.x, screen.y, screen.width, height)
+    }
+
+    /// whether the screen size or the [`Self::visible_area`] changed since the previous build
+    pub fn visible_area_changed(&self) -> bool {
+        self.tree.visible_changed
+    }
+
     /// the timestamp of this build
     pub fn time(&self) -> Duration {
         self.tree.time

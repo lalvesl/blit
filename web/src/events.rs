@@ -128,6 +128,12 @@ pub fn attach(host: &Shared) {
     resize(host);
     scale(host);
     listen::<Event>(&window, "resize", host, |_, _| {});
+    // the keyboard covering the page shows only in the visual viewport, which moves and shrinks without a resize
+    if let Some(viewport) = window.visual_viewport() {
+        for name in ["resize", "scroll"] {
+            listen::<Event>(&viewport, name, host, |_, _| {});
+        }
+    }
     listen::<Event>(&window, "blur", host, |host, _| host.cancel_inputs());
     listen::<Event>(&document, "visibilitychange", host, |host, _| host.cancel_inputs());
     pointer(host, &canvas);

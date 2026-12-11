@@ -24,6 +24,11 @@ pub struct ScrollState<T> {
     pub viewport_extent: T,
     inertia: Inertia,
     request: Request<T>,
+    /// how far the end of the viewport lies under a soft keyboard or another host overlay, so the content
+    /// can scroll that much past its end
+    end_inset: T,
+    /// builds left in which to keep the focused node in view after the visible area changed
+    reveal_frames: u8,
 }
 
 #[derive(Debug, Default)]
@@ -47,7 +52,7 @@ impl<T: Scalar> ScrollState<T> {
     }
 
     pub fn maximum_offset(&self) -> T {
-        (self.content_extent - self.viewport_extent).max(T::ZERO)
+        (self.content_extent + self.end_inset - self.viewport_extent).max(T::ZERO)
     }
 
     pub fn scroll_by(&mut self, amount: T) {
@@ -125,6 +130,7 @@ struct ScrollLayout<T> {
     axis: Axis,
     offset: T,
     viewport_extent: T,
+    end_inset: T,
     scrollbar: Scrollbar<T>,
 }
 
@@ -168,7 +174,7 @@ impl<C: Context<Scalar = T>, T: Scalar> Layout<C> for ScrollLayout<T> {
         };
         if axis == self.axis {
             let content_extent = ui.set_extent(content, ui.fit(content, axis).natural);
-            let maximum = (content_extent - extent).max(T::ZERO);
+            let maximum = (content_extent + self.end_inset - extent).max(T::ZERO);
             let offset = self.offset.clamp(T::ZERO, maximum);
             if extent != self.viewport_extent || offset != self.offset {
                 ui.request_frame();
@@ -530,7 +536,7 @@ fn animate<C: Context>(
     // stop at the old end when content is appended and scrolled to in the same frame
     // bound the moving position, then pass the original destination to layout when motion ends
     // layout clamps it to the new content size and the next update clamps state.offset
-    let maximum = (state.content_extent - state.viewport_extent).max(C::Scalar::ZERO);
+    let maximum = (state.content_extent + state.end_inset - state.viewport_extent).max(C::Scalar::ZERO);
     let goal = if target.is_finite() {
         target
     } else {
@@ -978,5 +984,132 @@ mod tests {
         state.inertia.latch = Some(at(900));
         assert!(holds_wheel(&state, at(1100)), "inside the window");
         assert!(!holds_wheel(&state, at(1200)), "after the window");
+    }
+
+    /// a horizontal control inside a vertical scroll area, with a finger
+    #[test]
+    fn a_horizontal_control_wins_horizontal_touch_and_the_page_keeps_vertical() {
+        use blit::input::TouchPhase::{Down, Move, Up};
+
+        use crate::test::pointer;
+
+        // (control dragged, page offset) after a touch that starts on the control at (100, 120)
+        let swipe = |to: (f32, f32)| {
+            let mut tree = Tree::default();
+            let mut state = ScrollState::<f32>::new();
+            let (mut dragged, mut tapped) = (false, false);
+            let mut millis = 0;
+            let mut step = |input| {
+                millis += 16;
+                tree.build(
+                    &mut TestContext,
+                    FrameInfo::new(Size::uniform(200.0)),
+                    Duration::from_millis(millis),
+                    input,
+                    |ui: Ui<'_, TestContext>| {
+                        Scroll::new(&mut state)
+                            .begin(ui)
+                            .content(|ui| {
+                                let mut column = ui.layout(crate::layout::flex::column());
+                                {
+                                    column
+                                        .child()
+                                        .ui()
+                                        .measure(|_, bounds| bounds.constrain(Size::new(200.0, 100.0)));
+                                    let mut control = column.child().ui();
+                                    control.measure(|_, bounds| bounds.constrain(Size::new(200.0, 40.0)));
+                                    let press = control.interact(interact::press());
+                                    let drag = control.interact(interact::drag().axis(Axis::Horizontal));
+                                    dragged |= drag.active;
+                                    tapped |= press.clicked;
+                                }
+                                column
+                                    .child()
+                                    .ui()
+                                    .measure(|_, bounds| bounds.constrain(Size::new(200.0, 4000.0)));
+                            })
+                            .scrollbar(|_| {}, |_, _| {})
+                    },
+                );
+                tree.layout(&mut TestContext);
+            };
+            step(Input::None);
+            step(Input::None);
+            step(pointer(Some(1), Down, 100.0, 120.0));
+            for fraction in [0.25, 0.5, 0.75, 1.0] {
+                step(pointer(
+                    Some(1),
+                    Move,
+                    100.0 + (to.0 - 100.0) * fraction,
+                    120.0 + (to.1 - 120.0) * fraction,
+                ));
+            }
+            step(pointer(Some(1), Up, to.0, to.1));
+            (dragged, tapped, state.offset)
+        };
+        let (dragged, _, offset) = swipe((160.0, 124.0));
+        assert!(
+            dragged && offset == 0.0,
+            "sideways moves the control only: {dragged} {offset}"
+        );
+        let (dragged, _, offset) = swipe((104.0, 40.0));
+        assert!(!dragged && offset > 20.0, "upwards pans the page: {dragged} {offset}");
+        let (dragged, tapped, offset) = swipe((100.0, 120.0));
+        assert!(
+            !dragged && tapped && offset == 0.0,
+            "a tap is a click: {dragged} {tapped} {offset}"
+        );
+    }
+
+    #[test]
+    fn focus_is_kept_above_what_covers_the_screen() {
+        let focused = Cell::new(false);
+        let mut tree = Tree::default();
+        let mut state = ScrollState::<f32>::new();
+        let mut step = |state: &mut ScrollState<f32>, covered: f32| {
+            for _ in 0..8 {
+                tree.build(
+                    &mut TestContext,
+                    FrameInfo::new(Size::uniform(200.0)).obscured_bottom(covered),
+                    Duration::ZERO,
+                    Input::None,
+                    |ui: Ui<'_, TestContext>| {
+                        Scroll::new(state)
+                            .begin(ui)
+                            .content(|ui| {
+                                let mut rows = ui.layout(crate::layout::flex::column());
+                                for index in 0..4u8 {
+                                    let mut row = rows.child().key(Scope::ROOT, index).ui();
+                                    row.interact(interact::focus());
+                                    if index == 1 && focused.get() {
+                                        row.focus();
+                                    }
+                                    row.measure(|_, bounds| bounds.constrain(Size::new(200.0, 50.0)));
+                                }
+                                // room below, so the offset is not limited by the end of the content
+                                rows.child()
+                                    .ui()
+                                    .measure(|_, bounds| bounds.constrain(Size::new(200.0, 800.0)));
+                            })
+                            .scrollbar(|_| {}, |_, _| {})
+                    },
+                );
+                tree.layout(&mut TestContext);
+            }
+        };
+        // the second row is visible without anything over the screen
+        step(&mut state, 0.0);
+        focused.set(true);
+        step(&mut state, 0.0);
+        assert_eq!(state.offset, 0.0);
+        // a keyboard rising over its lower half brings it up above the covered part, with a margin
+        step(&mut state, 100.0);
+        assert!(state.offset > 0.0, "scrolled: {}", state.offset);
+        let bottom = 100.0 - state.offset + 16.0;
+        assert!(bottom <= 200.0 - 100.0 + 0.5, "the row clears the keyboard: {bottom}");
+        // the keyboard leaving takes the extra room away again
+        step(&mut state, 0.0);
+        assert!(state.maximum_offset() >= 800.0);
+        assert_eq!(state.end_inset, 0.0);
     }
 }
