@@ -29,5 +29,6 @@ the stacked-branch workflow.
 | 0015 | [wgpu `render_into`](0015-wgpu-render-into.md) | `feat/wgpu-render-into` | IMPLEMENTED |
 | 0016 | [Nix test apps](0016-nix-test-apps.md) | `feat/nix-test-apps`      | PLANNED |
 | 0017 | [Web forms](0017-web-forms.md)          | `feat/shadcn-support`    | PLANNED |
+| 0018 | [Pinch and wheel zoom](0018-pinch-zoom.md) | `feat/shadcn-support`    | PLANNED |
 
-Links to 0002–0017 resolve once each branch is merged.
+Links to 0002–0018 resolve once each branch is merged.
