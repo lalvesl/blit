@@ -23,6 +23,7 @@ mod forms;
 mod interact;
 mod preferences;
 mod semantics;
+mod settle;
 mod tree;
 mod visible;
 

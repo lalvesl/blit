@@ -355,6 +355,8 @@ pub struct Tree<C: Context> {
     frame_requested: bool,
     /// the next frame updates interactions against this layout
     settle: bool,
+    /// the latest build had no input, a timer or a requested frame woke it
+    quiet: bool,
 }
 
 impl<C: Context> Default for Tree<C> {
@@ -407,6 +409,7 @@ impl<C: Context> Default for Tree<C> {
             resized: false,
             frame_requested: true,
             settle: false,
+            quiet: false,
         }
     }
 }
@@ -531,6 +534,7 @@ impl<C: Context> Tree<C> {
         if let Input::Preferences(preferences) = &input {
             self.preferences = *preferences;
         }
+        self.quiet = matches!(input, Input::None);
         self.input = input;
         self.time = time;
         let size = info.size;
@@ -610,6 +614,11 @@ impl<C: Context> Tree<C> {
                 self.has_custom_order = true;
             }
         }
+        // a build nothing but a timer or a requested frame woke, that left the tree as it was, has no new
+        // layout to settle interactions against: the next build would see what this one saw
+        if self.settle && self.quiet && matches!(self.focus, FocusRequest::Keep) && self.same_tree() {
+            self.settle = false;
+        }
         paint::resolve_order(self, &scratch);
         paint::resolve_clips(self);
         // interactions bind against this build
@@ -627,6 +636,18 @@ impl<C: Context> Tree<C> {
         scratch.reset();
         self.scratch = scratch;
         self.bump = bump;
+    }
+
+    /// whether the latest layout holds the same nodes, interactive or not, in the same places as the one before
+    fn same_tree(&self) -> bool {
+        !self.resized
+            && self.nodes.len() == self.old_nodes.len()
+            && self.placements == self.old_placements
+            && self
+                .nodes
+                .iter()
+                .zip(&self.old_nodes)
+                .all(|(new, old)| new.id == old.id && new.parent == old.parent && new.interactive == old.interactive)
     }
 
     /// paints the resolved tree and releases its retained values
