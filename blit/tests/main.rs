@@ -21,9 +21,10 @@ mod bump;
 mod focus;
 mod forms;
 mod interact;
-mod semantics;
 mod preferences;
+mod semantics;
 mod tree;
+mod visible;
 
 type Ui<'a> = blit::Ui<'a, TestContext>;
 

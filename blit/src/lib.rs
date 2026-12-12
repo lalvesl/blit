@@ -685,6 +685,24 @@ impl<C: Context> Tree<C> {
         self.placements.get(node.index()).copied()
     }
 
+    /// the part of the node with `id` that shows in the latest layout, none when it is clipped away entirely,
+    /// outside the screen or unknown
+    ///
+    /// the area intersected with the clip of every clipping ancestor and with the screen, so a host can tell
+    /// what is worth drawing or animating. valid after [`Self::layout`]
+    pub fn visible_rect(&self, id: Id) -> Option<Rect<C::Scalar>> {
+        let node = self.slots.node(id)?.index();
+        let area = self.placements.get(node).copied()?;
+        let clip = self
+            .resolved_clips
+            .get(node)
+            .and_then(|clip| clip.index())
+            .map_or(self.screen, |clip| self.interaction.clips[clip].bounds);
+        let height = (self.screen.height - self.obscured_bottom).max(C::Scalar::ZERO);
+        let window = Rect::new(self.screen.x, self.screen.y, self.screen.width, height);
+        area.intersection(clip)?.intersection(window)
+    }
+
     /// turns semantic collection on or off, off by default
     ///
     /// a frame built while it is off describes nothing and costs nothing, see [`Ui::semantics`]

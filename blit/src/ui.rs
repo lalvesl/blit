@@ -243,6 +243,25 @@ impl<'ui, C: Context> Ui<'ui, C> {
         node_area(self.tree, self.id)
     }
 
+    /// the part of this node that showed in the previous layout, none when it was clipped away entirely, was
+    /// outside the [`Self::visible_area`] or did not exist yet
+    ///
+    /// the area intersected with the clip of every clipping ancestor (a scroll area, say) and with the visible
+    /// area. partly visible counts, a node larger than the window does too. nodes covered by other nodes
+    /// still count as visible. a frame old, which a scroll that brings the node back already rebuilds
+    #[inline]
+    pub fn visible_rect(&self) -> Option<Rect<C::Scalar>> {
+        node_visible(self.tree, self.id)
+    }
+
+    /// whether any part of this node showed in the previous layout, see [`Self::visible_rect`]
+    ///
+    /// endless animations should run only while this holds, so an idle app draws no frames
+    #[inline]
+    pub fn is_visible(&self) -> bool {
+        self.visible_rect().is_some()
+    }
+
     /// adds `interaction` to this node and returns its latest response
     ///
     /// one interaction of each kind per node, repeated requests share it
@@ -606,6 +625,18 @@ impl<C: Context> NodeRef<'_, C> {
         node_area(self.tree, self.target)
     }
 
+    /// see [`Ui::visible_rect`]
+    #[inline]
+    pub fn visible_rect(&self) -> Option<Rect<C::Scalar>> {
+        node_visible(self.tree, self.target)
+    }
+
+    /// see [`Ui::is_visible`]
+    #[inline]
+    pub fn is_visible(&self) -> bool {
+        self.visible_rect().is_some()
+    }
+
     /// see [`Ui::interact`]
     #[inline]
     pub fn interact<K: Interact<C>>(&mut self, interaction: K) -> K::Response {
@@ -774,6 +805,23 @@ impl<C: Context> Drop for Ui<'_, C> {
 fn node_area<C: Context>(tree: &Tree<C>, target: Id) -> Option<Rect<C::Scalar>> {
     let old = tree.slots.old(target)?;
     tree.old_placements.get(old).copied()
+}
+
+/// the part of the node that showed in the previous layout
+///
+/// the previous build's layout is still in `placements` of `old_*` and in `resolved_clips`, which the
+/// next layout clears, so a build reads the frame before it. `resolved_clips` is empty when nothing clipped
+fn node_visible<C: Context>(tree: &Tree<C>, target: Id) -> Option<Rect<C::Scalar>> {
+    let old = tree.slots.old(target)?;
+    let area = tree.old_placements.get(old).copied()?;
+    let clip = tree
+        .resolved_clips
+        .get(old)
+        .and_then(|clip| clip.index())
+        .map_or(tree.screen, |clip| tree.interaction.clips[clip].bounds);
+    let height = (tree.screen.height - tree.obscured_bottom).max(C::Scalar::ZERO);
+    let window = Rect::new(tree.screen.x, tree.screen.y, tree.screen.width, height);
+    area.intersection(clip)?.intersection(window)
 }
 
 #[inline(never)]
