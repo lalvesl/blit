@@ -1,4 +1,4 @@
-use blit::{Action, Animation, Axis, Container, Id, Number, Rect, Role, Scalar, Scope, Ui};
+use blit::{Action, Animation, Axis, Container, Id, Number, Rect, Role, Scalar, Scope, ScrollAnchor, Ui};
 
 use super::{CONTENT, Goal, Request, ScrollItem, ScrollLayout, ScrollState, Scrollbar, THUMB, TRACK, animate, update};
 use crate::Context;
@@ -16,6 +16,13 @@ blit::builder! {
         minimum_thumb_extent: T = T::from_f32(1.0),
         /// scrollbars cover the content instead of taking space beside it
         floating: bool = false,
+        /// keeps what shows where it is on screen when something before it changes size, as a lazy subtree does
+        /// when it is built, an image loads or content arrives above. like CSS `overflow-anchor`, and on by
+        /// default. a programmatic scroll (`scroll_to`, a reveal) in progress takes precedence
+        anchoring: bool = true,
+        /// an area at the end of its content stays there as the content grows, as a chat does. off by default,
+        /// content that arrives while the reader is elsewhere never moves the view either way
+        stick_to_end: bool = false,
     }
 }
 
@@ -32,10 +39,16 @@ impl<'state, T: Scalar> Scroll<'state, T> {
             inertia_friction,
             minimum_thumb_extent,
             floating,
+            anchoring,
+            stick_to_end,
         } = self;
         let parts = ui.scope();
         let covered = covered_end(&ui, axis);
         state.end_inset = covered;
+        if anchoring || stick_to_end {
+            // what the layout of the previous build moved the offset by to hold the view, taken before the input
+            state.offset += ui.anchor_shift();
+        }
         let (thumb_active, viewport_known, busy) = update(state, &mut ui, parts, axis, scroll_speed, inertia_friction);
         if let Some(Action::SetNumber(offset)) = ui.action() {
             state.scroll_to(T::from_f32(*offset as f32).max(T::ZERO));
@@ -90,6 +103,17 @@ impl<'state, T: Scalar> Scroll<'state, T> {
             )),
         ));
         let offset = state.offset;
+        // a scroll the app asked for decides where the offset goes, anchoring would only fight it
+        if (anchoring || stick_to_end) && matches!(state.request.target, Goal::None) {
+            let content = ui.resolve(parts, CONTENT);
+            ui.anchor_scroll(
+                content,
+                ScrollAnchor::new(axis, offset)
+                    .end_inset(covered)
+                    .hold(anchoring)
+                    .stick(stick_to_end),
+            );
+        }
         ui.clip();
         let viewport = ui.layout(ScrollLayout {
             axis,
@@ -144,6 +168,8 @@ impl<'ui, C: Context> ScrollContent<'_, 'ui, C> {
             content(ui);
         }
         match (self.reveal, revealed) {
+            // a node inside a lazy subtree that is not built has no place yet, it builds and the reveal waits
+            (Some(target), None) if self.viewport.wake(target) => {}
             (Some(_), Some((content, node))) => {
                 self.state.request.target = Goal::Offset(reveal_offset(
                     self.state,

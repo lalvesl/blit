@@ -398,6 +398,14 @@ impl Host {
             self.context.pending_paste = self.incoming_paste.take();
             self.build(info, Input::None);
         }
+        // a lazy subtree that left its content out and shows now is built before anything is drawn, so no blank
+        // box reaches the screen
+        for _ in 0..2 {
+            if !self.tree.lazy_stale() {
+                break;
+            }
+            self.build(info, Input::None);
+        }
         // scales the app changed while building apply to the frame that follows
         self.sync_scales();
         // text the widgets did not ask for is stale by the next paste

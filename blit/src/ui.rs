@@ -4,16 +4,16 @@ use crate::*;
 ///
 /// component functions should take [`Ui`] rather than [`Container`], see [`crate#identity`]
 pub struct Ui<'ui, C: Context> {
-    tree: &'ui mut Tree<C>,
+    pub(crate) tree: &'ui mut Tree<C>,
     context: &'ui mut C,
     scratch: &'ui ScratchBuffer,
-    node: NodeId,
+    pub(crate) node: NodeId,
     // this node's stable id
-    id: Id,
+    pub(crate) id: Id,
     // where this node's call sites start in the frame's site stack
     sites: u32,
     // this node in the previous build, and its child to try next
-    cursor: Cursor,
+    pub(crate) cursor: Cursor,
     // invariant in 'ui so nested Tree::build handles cannot be swapped through Container::deref_mut
     invariant: PhantomData<fn(&'ui ()) -> &'ui ()>,
 }
@@ -808,6 +808,9 @@ impl<C: Context> Drop for Ui<'_, C> {
 #[inline]
 fn node_area<C: Context>(tree: &Tree<C>, target: Id) -> Option<Rect<C::Scalar>> {
     let old = tree.slots.old(target)?;
+    if lazy::inside(&tree.old_ghosts, old as u32) {
+        return None;
+    }
     tree.old_placements.get(old).copied()
 }
 
@@ -817,6 +820,9 @@ fn node_area<C: Context>(tree: &Tree<C>, target: Id) -> Option<Rect<C::Scalar>> 
 /// next layout clears, so a build reads the frame before it. `resolved_clips` is empty when nothing clipped
 fn node_visible<C: Context>(tree: &Tree<C>, target: Id) -> Option<Rect<C::Scalar>> {
     let old = tree.slots.old(target)?;
+    if lazy::inside(&tree.old_ghosts, old as u32) {
+        return None;
+    }
     let area = tree.old_placements.get(old).copied()?;
     tree.visible_part(area, old)
 }

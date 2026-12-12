@@ -115,6 +115,7 @@ pub use self::{
     },
     interact::{Contact, ContactId, ContactSource, Contacts, Interact, InteractCx, KeyboardEvent, Phase, ScrollEvent},
     layout::{Axis, Children, Fit, Layout, LayoutCx, Place, PlaceCx},
+    lazy::{Lazy, ScrollAnchor},
     node::NodeId,
     paint::PaintCx,
     preferences::{ColorScheme, Contrast, Preferences},
@@ -132,6 +133,7 @@ mod frame_store;
 mod geometry;
 mod interact;
 mod layout;
+mod lazy;
 mod macros;
 mod math;
 mod node;
@@ -318,6 +320,16 @@ pub struct Tree<C: Context> {
     scopes: Vec<CallScope>,
     motions: Vec<MotionState<C::Scalar>>,
     timers: Vec<TimerState>,
+    /// the lazy subtrees, sorted by id, see [`Lazy`]
+    lazies: Vec<lazy::LazyState<C::Scalar>>,
+    /// the nodes from a skipped lazy node to the end of its stand-in subtree in this build, in order
+    ghosts: Vec<(u32, u32)>,
+    /// the same ranges in the previous build
+    old_ghosts: Vec<(u32, u32)>,
+    /// scroll anchors requested in this build, resolved after the layout
+    anchors: Vec<lazy::AnchorRequest<C::Scalar>>,
+    /// how far the layout moved each anchored scroll's offset, for the next build
+    anchor_shifts: Vec<(Id, C::Scalar)>,
     /// focus requested during this build, applied once it resolves
     focus: FocusRequest,
     text_input: Option<TextInputRequest<C::Scalar>>,
@@ -359,6 +371,8 @@ pub struct Tree<C: Context> {
     settle: bool,
     /// the latest build had no input, a timer or a requested frame woke it
     quiet: bool,
+    /// a lazy subtree stood in for its content in the latest layout and shows there
+    lazy_stale: bool,
     #[cfg(feature = "frame-stats")]
     stats: stats::Recorder,
 }
@@ -391,6 +405,11 @@ impl<C: Context> Default for Tree<C> {
             scopes: Vec::new(),
             motions: Vec::new(),
             timers: Vec::new(),
+            lazies: Vec::new(),
+            ghosts: Vec::new(),
+            old_ghosts: Vec::new(),
+            anchors: Vec::new(),
+            anchor_shifts: Vec::new(),
             focus: FocusRequest::Keep,
             text_input: None,
             form_fields: Vec::new(),
@@ -414,6 +433,7 @@ impl<C: Context> Default for Tree<C> {
             frame_requested: true,
             settle: false,
             quiet: false,
+            lazy_stale: false,
             #[cfg(feature = "frame-stats")]
             stats: stats::Recorder::default(),
         }
@@ -546,6 +566,12 @@ impl<C: Context> Tree<C> {
         }
         self.paint_order.clear();
         self.inert.clear();
+        core::mem::swap(&mut self.ghosts, &mut self.old_ghosts);
+        self.ghosts.clear();
+        self.anchors.clear();
+        for lazy in &mut self.lazies {
+            lazy.seen = false;
+        }
         if let Input::Preferences(preferences) = &input {
             self.preferences = *preferences;
         }
@@ -586,6 +612,7 @@ impl<C: Context> Tree<C> {
         }
         scratch.reset();
         self.scratch = scratch;
+        self.keep_ghosts();
         // a scope this build did not make dies with the next one
         let slots = &self.slots;
         self.scopes.retain(|scope| slots.is_kept(scope.id));
@@ -601,6 +628,7 @@ impl<C: Context> Tree<C> {
             current.text_build.add(stats::TextTotals::read().since(stats_text));
             current.builds += 1;
             current.nodes = self.nodes.len() as u32;
+            current.skipped_nodes = self.ghosts.iter().map(|&(start, end)| end - start).sum();
         }
         output
     }
@@ -621,6 +649,7 @@ impl<C: Context> Tree<C> {
             true,
         );
         layout::position(self);
+        self.apply_anchors();
         #[cfg(feature = "frame-stats")]
         let stats_placed = stats::now();
         for state in &mut self.motions {
@@ -652,6 +681,7 @@ impl<C: Context> Tree<C> {
         paint::resolve_order(self, &scratch);
         self.interaction.begin_clips();
         paint::resolve_clips(self);
+        self.check_lazies();
         // interactions bind against this build, and may move focus
         let focus_before = self.interaction.focused;
         #[cfg(feature = "frame-stats")]
@@ -804,6 +834,10 @@ impl<C: Context> Tree<C> {
     /// valid after [`Self::layout`]
     pub fn area(&self, id: Id) -> Option<Rect<C::Scalar>> {
         let node = self.slots.node(id)?;
+        // a node a skipped lazy subtree stands in for has no place, see [`Lazy`]
+        if lazy::inside(&self.ghosts, node.index() as u32) {
+            return None;
+        }
         self.placements.get(node.index()).copied()
     }
 
@@ -817,6 +851,9 @@ impl<C: Context> Tree<C> {
     /// see [`Ui::visible_rect`] for what counts as visible
     pub fn visible_rect(&self, id: Id) -> Option<Rect<C::Scalar>> {
         let node = self.slots.node(id)?.index();
+        if lazy::inside(&self.ghosts, node as u32) {
+            return None;
+        }
         let area = self.placements.get(node).copied()?;
         self.visible_part(area, node)
     }

@@ -21,6 +21,7 @@ mod bump;
 mod focus;
 mod forms;
 mod interact;
+mod lazy;
 mod preferences;
 mod semantics;
 mod settle;

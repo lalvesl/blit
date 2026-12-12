@@ -112,6 +112,7 @@ pub fn publish(stats: &FrameStats, host: &Host) {
     for (key, value) in [
         ("builds", f64::from(stats.builds)),
         ("nodes", f64::from(stats.nodes)),
+        ("skipped_nodes", f64::from(stats.skipped_nodes)),
         ("visible_nodes", f64::from(stats.visible_nodes)),
         ("painted_nodes", f64::from(stats.painted_nodes)),
         ("painters", f64::from(stats.painters)),

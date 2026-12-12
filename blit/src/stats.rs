@@ -172,6 +172,9 @@ pub struct FrameStats {
     pub text_raster: TextTotals,
     /// nodes in the tree after the last build
     pub nodes: u32,
+    /// nodes of the tree that stand in for subtrees a [`Lazy`](crate::Lazy) left out, which nothing builds, sizes
+    /// or paints, so `nodes - skipped_nodes` is what the app built
+    pub skipped_nodes: u32,
     /// nodes whose area shows after clipping and the screen
     pub visible_nodes: u32,
     /// nodes that have painters

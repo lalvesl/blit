@@ -347,6 +347,8 @@ impl<'a, T: Scalar> Iterator for Contacts<'a, T> {
 
 // slot node for a named widget missing from the layout
 const UNRESOLVED: u32 = u32::MAX;
+/// the order of a slot whose widget stands in a skipped lazy subtree: kept, not requested
+const DORMANT: u32 = u32::MAX - 1;
 
 #[derive(Default)]
 pub struct InteractionState<T> {
@@ -711,8 +713,14 @@ impl<T: Scalar> InteractionState<T> {
 
 pub fn resolve<C: Context>(tree: &mut Tree<C>) {
     let retained = &mut tree.interaction.kinds;
+    let ghosts = &tree.ghosts;
     for slot in &mut retained.slots {
         slot.node = tree.slots.node(slot.id).map_or(UNRESOLVED, |node| node.index() as u32);
+        // the state under a skipped lazy subtree is kept, its widgets are not hit or focused while it is out
+        if slot.order == UNRESOLVED && slot.node != UNRESOLVED && crate::lazy::within(ghosts, slot.node) {
+            slot.node = UNRESOLVED;
+            slot.order = DORMANT;
+        }
     }
     let Kinds {
         slots, kinds, state, ..
@@ -942,6 +950,18 @@ struct TrackedScroll {
 }
 
 impl<T: Scalar> InteractionState<T> {
+    /// the widgets that hold a gesture or a wheel sequence that has not ended
+    pub fn engaged(&self) -> impl Iterator<Item = Id> + '_ {
+        let contacts = self.contacts.iter().filter_map(|tracked| match tracked.route {
+            Route::Pending {
+                target: Some(target), ..
+            } => Some(target.id),
+            Route::Captured { owner } => Some(owner),
+            _ => None,
+        });
+        contacts.chain(self.scroll.iter().filter_map(|scroll| scroll.owner))
+    }
+
     /// the widget under the mouse in the latest layout as a number, zero for none
     #[cfg(feature = "frame-stats")]
     pub fn hover_key(&self) -> u64 {

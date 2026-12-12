@@ -437,7 +437,10 @@ impl<A: Application> Runner<A> {
             return;
         }
         // another input starts afresh, so a composition left in the input method is dropped
-        let restart = self.ime.zip(state).is_some_and(|(previous, state)| previous.id != state.id);
+        let restart = self
+            .ime
+            .zip(state)
+            .is_some_and(|(previous, state)| previous.id != state.id);
         if restart {
             self.window.set_ime_allowed(false);
         }
@@ -489,28 +492,44 @@ impl<A: Application> Runner<A> {
             desktop.profiler.begin_frame(time);
             desktop.graphics.reset_frame();
         }
+        // builds and lays out one input, and leaves the frame when the app asked to quit
+        macro_rules! step {
+            ($input:expr) => {{
+                self.tree.build(
+                    &mut self.context,
+                    info,
+                    time,
+                    $input,
+                    |ui: blit::Ui<'_, A::Context>| self.app.build(ui),
+                );
+                let desktop = self.context.as_mut();
+                desktop.pending_paste = None;
+                desktop.profiler.mark(stages.build, || self.started_at.elapsed());
+                if desktop.quit {
+                    desktop.profiler.cancel_frame();
+                    event_loop.exit();
+                    return;
+                }
+                self.tree.layout(&mut self.context);
+                #[cfg(feature = "accesskit")]
+                if let Some(semantics) = self.tree.semantics() {
+                    self.access.update(&semantics, scale);
+                }
+                self.context
+                    .as_mut()
+                    .profiler
+                    .mark(stages.layout, || self.started_at.elapsed());
+            }};
+        }
         for input in self.inputs.drain(..).chain(no_input) {
-            self.tree
-                .build(&mut self.context, info, time, input, |ui: blit::Ui<'_, A::Context>| {
-                    self.app.build(ui)
-                });
-            let desktop = self.context.as_mut();
-            desktop.pending_paste = None;
-            desktop.profiler.mark(stages.build, || self.started_at.elapsed());
-            if desktop.quit {
-                desktop.profiler.cancel_frame();
-                event_loop.exit();
-                return;
+            step!(input);
+        }
+        // a lazy subtree that left its content out and shows now is built before anything is drawn
+        for _ in 0..2 {
+            if !self.tree.lazy_stale() {
+                break;
             }
-            self.tree.layout(&mut self.context);
-            #[cfg(feature = "accesskit")]
-            if let Some(semantics) = self.tree.semantics() {
-                self.access.update(&semantics, scale);
-            }
-            self.context
-                .as_mut()
-                .profiler
-                .mark(stages.layout, || self.started_at.elapsed());
+            step!(blit::input::Input::None);
         }
         if std::mem::take(&mut self.context.as_mut().preferences_dirty) {
             self.update_preferences();
