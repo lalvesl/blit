@@ -25,6 +25,27 @@ pub(crate) fn leaves_to_browser(ctrl: bool, over_zoom: bool) -> bool {
     ctrl && !over_zoom
 }
 
+/// `WheelEvent.deltaMode`: the deltas are css pixels, lines or pages
+pub(crate) const DELTA_PIXEL: u32 = 0;
+pub(crate) const DELTA_LINE: u32 = 1;
+
+/// the logical distance of one wheel line, like the desktop loop
+pub(crate) const LINE: f32 = 40.0;
+
+/// the scroll a wheel event carries, in logical pixels, and whether it is continuous
+///
+/// `delta` is what the dom reports. in `DELTA_PIXEL` it is css pixels whatever the device pixel ratio, so it is
+/// multiplied by `css`, the logical pixels in a css pixel (the page zoom, 1 when there is none). a line is
+/// `LINE` logical pixels and a page is `page`, the height of the canvas in logical pixels
+pub(crate) fn delta(mode: u32, delta: (f32, f32), css: f32, page: f32) -> ((f32, f32), bool) {
+    let (x, y) = delta;
+    match mode {
+        DELTA_PIXEL => ((x * css, y * css), true),
+        DELTA_LINE => ((x * LINE, y * LINE), false),
+        _ => ((x * page, y * page), false),
+    }
+}
+
 /// what to send for one wheel event
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Step {
@@ -116,6 +137,27 @@ mod tests {
     }
 
     const HERE: (f32, f32) = (100.0, 100.0);
+
+    #[test]
+    fn pixel_deltas_are_css_pixels_and_do_not_depend_on_the_device_pixel_ratio() {
+        // the canvas has `dpr` physical pixels to a css pixel and the page `dpr` to a logical one, so a css
+        // pixel is one logical pixel: a browser that scrolls 120 css pixels scrolls the content 120 logical ones
+        for dpr in [1.0f64, 2.0, 3.0] {
+            // what `Host` computes: physical pixels per css pixel over physical pixels per logical pixel
+            let (pixels_per_css, scale) = (dpr, dpr);
+            let css = (pixels_per_css / scale) as f32;
+            assert_eq!(delta(DELTA_PIXEL, (0.0, 120.0), css, 700.0), ((0.0, 120.0), true));
+        }
+        // with a page zoom of 1.25 a css pixel is 0.8 logical pixels
+        let ((_, y), continuous) = delta(DELTA_PIXEL, (0.0, 100.0), 1.0 / 1.25, 700.0);
+        assert!(continuous && (y - 80.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn line_and_page_deltas_are_steps() {
+        assert_eq!(delta(DELTA_LINE, (0.0, 3.0), 1.0, 700.0), ((0.0, 120.0), false));
+        assert_eq!(delta(2, (0.0, 1.0), 1.0, 700.0), ((0.0, 700.0), false));
+    }
 
     #[test]
     fn the_first_event_starts() {

@@ -15,9 +15,6 @@ use crate::{
     keys, mirror,
 };
 
-/// the logical distance of one wheel line, like the desktop loop
-const LINE: f32 = 40.0;
-
 type Deferred = Box<dyn FnOnce(&mut Host)>;
 
 thread_local! {
@@ -326,15 +323,14 @@ fn wheel(host: &Shared, canvas: &web_sys::HtmlCanvasElement) {
         event.prevent_default();
         let css = (host.pixels_per_css / f64::from(host.scale)) as f32;
         // dom deltas already point the way the content moves, like the desktop loop's negated winit deltas
-        let (x, y) = (event.delta_x() as f32, event.delta_y() as f32);
-        let (delta, continuous) = match event.delta_mode() {
-            web_sys::WheelEvent::DOM_DELTA_PIXEL => (LogicalPoint::new(x * css, y * css), true),
-            web_sys::WheelEvent::DOM_DELTA_LINE => (LogicalPoint::new(x * LINE, y * LINE), false),
-            _ => {
-                let page = host.canvas.client_height() as f32 * css;
-                (LogicalPoint::new(x * page, y * page), false)
-            }
-        };
+        let page = host.canvas.client_height() as f32 * css;
+        let ((x, y), continuous) = crate::wheel::delta(
+            event.delta_mode(),
+            (event.delta_x() as f32, event.delta_y() as f32),
+            css,
+            page,
+        );
+        let delta = LogicalPoint::new(x, y);
         let modifiers = modifiers(host, &event);
         host.modifiers = modifiers;
         // the dom sends no gesture phases, so a pause or a moved pointer is where a sequence starts
