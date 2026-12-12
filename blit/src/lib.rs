@@ -14,6 +14,23 @@
 //! each [`Ui`] is a handle to a single node while it is being built, used to configure its
 //! properties, content, interactions, and layout
 //!
+//! # when a host draws
+//!
+//! a host builds a frame for input, while [`Tree::has_pending_redraw`] is true, and when
+//! [`Tree::next_timer_deadline`] is due, and sleeps otherwise. an app does not poll
+//!
+//! - a mouse or pen move is input only when it can change what shows: the host asks
+//!   [`Tree::pointer_move_needs_frame`], which says so when the widget under the pointer changed (hover enters or
+//!   leaves), a press, touch, drag or wheel sequence is live, or the pointer is over a widget whose interaction sets
+//!   [`Interact::TRACK`]. any other move only updates [`Ui::mouse_position`] for the next frame to read. a widget
+//!   that reads the position without a drag, or [`input::Input::MouseMove`] itself, must set `TRACK`
+//! - an app that refreshes itself on a schedule asks for it in the build with [`Ui::timer`] or [`Ui::interval`], which
+//!   wake the host at the deadline and nothing in between: no frame is drawn between deadlines, and a tick that
+//!   changes nothing costs one frame
+//! - something the app learns from outside (a download that finished, a socket message, a thread) tells the host:
+//!   `EventLoopProxy::send_event` in `blit-desktop`, `WebProxy::send` and `Waker::request_frame` in `blit-web`. a
+//!   value changed behind the tree's back needs [`Tree::request_frame`]
+//!
 //! # layout
 //!
 //! a node arranges its children with the [`Layout`] from [`Ui::layout`]. each child can pass
