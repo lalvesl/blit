@@ -689,10 +689,18 @@ impl<C: Context> Tree<C> {
     /// outside the screen or unknown
     ///
     /// the area intersected with the clip of every clipping ancestor and with the screen, so a host can tell
-    /// what is worth drawing or animating. valid after [`Self::layout`]
+    /// what is worth drawing or animating. valid after [`Self::layout`]. unlike [`Ui::visible_rect`], which
+    /// answers from the layout before the build in progress, this reads the layout just made
+    ///
+    /// see [`Ui::visible_rect`] for what counts as visible
     pub fn visible_rect(&self, id: Id) -> Option<Rect<C::Scalar>> {
         let node = self.slots.node(id)?.index();
         let area = self.placements.get(node).copied()?;
+        self.visible_part(area, node)
+    }
+
+    /// `area` of the node at `node` in the latest layout, cut by its clip and by the visible part of the screen
+    fn visible_part(&self, area: Rect<C::Scalar>, node: usize) -> Option<Rect<C::Scalar>> {
         let clip = self
             .resolved_clips
             .get(node)

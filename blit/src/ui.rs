@@ -247,8 +247,12 @@ impl<'ui, C: Context> Ui<'ui, C> {
     /// outside the [`Self::visible_area`] or did not exist yet
     ///
     /// the area intersected with the clip of every clipping ancestor (a scroll area, say) and with the visible
-    /// area. partly visible counts, a node larger than the window does too. nodes covered by other nodes
-    /// still count as visible. a frame old, which a scroll that brings the node back already rebuilds
+    /// area. partly visible counts, a node larger than the window does too, while one that only touches an edge
+    /// or has no size does not. nodes covered by other nodes still count as visible, and so do nodes the
+    /// [`Motion`] of a node moved or scaled, which the clip does not follow. the clip is the visual parent's,
+    /// so a popover built under the root but parented to a scroll area is clipped by it. a frame old, which a
+    /// scroll that brings the node back already rebuilds, where [`Tree::visible_rect`] answers for the layout
+    /// just made
     #[inline]
     pub fn visible_rect(&self) -> Option<Rect<C::Scalar>> {
         node_visible(self.tree, self.id)
@@ -814,14 +818,7 @@ fn node_area<C: Context>(tree: &Tree<C>, target: Id) -> Option<Rect<C::Scalar>> 
 fn node_visible<C: Context>(tree: &Tree<C>, target: Id) -> Option<Rect<C::Scalar>> {
     let old = tree.slots.old(target)?;
     let area = tree.old_placements.get(old).copied()?;
-    let clip = tree
-        .resolved_clips
-        .get(old)
-        .and_then(|clip| clip.index())
-        .map_or(tree.screen, |clip| tree.interaction.clips[clip].bounds);
-    let height = (tree.screen.height - tree.obscured_bottom).max(C::Scalar::ZERO);
-    let window = Rect::new(tree.screen.x, tree.screen.y, tree.screen.width, height);
-    area.intersection(clip)?.intersection(window)
+    tree.visible_part(area, old)
 }
 
 #[inline(never)]

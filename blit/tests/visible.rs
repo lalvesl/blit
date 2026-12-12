@@ -123,3 +123,56 @@ fn a_build_sees_the_previous_frame_through_the_ui() {
     let own = render(&mut tree, &mut context, one);
     assert_eq!(own, (true, Some(Rect::new(0.0, 0.0, 20.0, 10.0))));
 }
+
+#[test]
+fn an_overlay_is_clipped_by_its_visual_parent_not_its_tree_parent() {
+    let (mut tree, mut context) = tree(Size::new(60.0, 60.0));
+    let ids = render(&mut tree, &mut context, |ui| {
+        let mut root = ui.layout(Column);
+        let (scroll_id, trigger_id) = {
+            let mut scroll = root.child().item(0.0).ui();
+            scroll.constrain(Constraints::tight(Size::new(20.0, 10.0)));
+            scroll.clip();
+            let scroll_id = scroll.id();
+            let mut rows = scroll.layout(Column);
+            let mut trigger = rows.child().item(0.0).ui();
+            trigger.insert(Fill('t', Size::new(20.0, 10.0)));
+            (scroll_id, trigger.id())
+        };
+        // popovers built under the root, below the trigger and so below the scroll area's clip
+        let inside = {
+            let mut inside = root.child().place(trigger_id, At(|_| Point::new(0.0, 20.0)));
+            inside.parent(scroll_id);
+            inside.insert(Fill('i', Size::new(10.0, 10.0)));
+            inside.id()
+        };
+        let mut free = root.child().place(trigger_id, At(|_| Point::new(0.0, 20.0)));
+        free.insert(Fill('f', Size::new(10.0, 10.0)));
+        [trigger_id, inside, free.id()]
+    });
+    assert_eq!(
+        visible(&tree, &ids),
+        [
+            Some(Rect::new(0.0, 0.0, 20.0, 10.0)),
+            None,
+            Some(Rect::new(0.0, 20.0, 10.0, 10.0))
+        ]
+    );
+}
+
+#[test]
+fn touching_an_edge_or_having_no_size_is_not_visible() {
+    let (mut tree, mut context) = tree(Size::new(8.0, 6.0));
+    let ids = render(&mut tree, &mut context, |ui| {
+        let mut root = ui.layout(Column);
+        let edge = {
+            let mut edge = root.child().place(Id::ROOT, At(|_| Point::new(8.0, 0.0)));
+            edge.insert(Fill('e', Size::new(4.0, 4.0)));
+            edge.id()
+        };
+        let mut empty = root.child().place(Id::ROOT, At(|_| Point::new(2.0, 2.0)));
+        empty.insert(Fill('z', Size::new(0.0, 0.0)));
+        [edge, empty.id()]
+    });
+    assert_eq!(visible(&tree, &ids), [None, None]);
+}
