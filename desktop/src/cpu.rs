@@ -140,6 +140,17 @@ impl GraphicsBackend for Backend {
     }
 
     fn render(&mut self, profiler: &mut FrameProfiler, started_at: Instant) -> Result<bool, GraphicsError> {
+        let presented = self.render_frame(profiler, started_at);
+        if matches!(presented, Ok(false)) {
+            // nothing was rendered, which would have ended the text frame
+            self.renderer.discard_frame();
+        }
+        presented
+    }
+}
+
+impl Backend {
+    fn render_frame(&mut self, profiler: &mut FrameProfiler, started_at: Instant) -> Result<bool, GraphicsError> {
         let Some(surface) = &mut self.surface else {
             return Ok(false);
         };

@@ -2723,4 +2723,12 @@ fn a_frame_ends_the_text_frame_once_so_the_next_frame_reuses_its_runs() {
     assert_eq!(counts.get()[2], 2);
     let third = frame(&mut renderer);
     assert_eq!((third[0], third[1]), (2, 0));
+    // a frame that is built and not rendered, a host without a surface, still ends the text frame
+    let _ = renderer.text().text_run("hello", TextStyle::new());
+    let _ = renderer.text().text_run("world", TextStyle::new());
+    renderer.discard_frame();
+    assert_eq!(counts.get()[2], 4);
+    let after = frame(&mut renderer);
+    // the counts hold the two hits of the discarded frame and the two of this one, and no miss
+    assert_eq!((after[0], after[1]), (4, 0), "what the discarded frame asked for is kept");
 }

@@ -11,7 +11,7 @@ pub(crate) type Span = [i32; 4];
 pub(crate) const CALL_COST: i64 = 16_384;
 
 /// more rectangles than this are copied as their bounding box, joining them costs more than it saves
-const LIMIT: usize = 96;
+const LIMIT: usize = 32;
 
 fn area([x0, y0, x1, y1]: Span) -> i64 {
     i64::from(x1 - x0) * i64::from(y1 - y0)
@@ -95,10 +95,10 @@ mod tests {
 
     #[test]
     fn a_swarm_is_its_bounding_box() {
-        let spans = (0..200)
+        let spans = (0..33)
             .map(|i| [i * 100, i * 7, i * 100 + 4, i * 7 + 4])
             .collect::<Vec<_>>();
-        assert_eq!(merged(spans), [[0, 0, 19904, 1397]]);
+        assert_eq!(merged(spans), [[0, 0, 3204, 228]]);
     }
 
     #[test]

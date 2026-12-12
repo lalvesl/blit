@@ -937,6 +937,13 @@ impl Renderer {
         self.batches.len()
     }
 
+    /// ends the text frame of a frame that is built but not rendered, such as a host without a surface to draw to
+    ///
+    /// rendering does it for a rendered frame. without either, the text system is never trimmed while the host fails
+    pub fn discard_frame(&mut self) {
+        self.text.finish_frame();
+    }
+
     /// clears pending inputs before a new frame
     ///
     /// it can be called any number of times, it does not end the frame of the text system: rendering does, once,
