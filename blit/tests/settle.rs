@@ -2,10 +2,24 @@ use super::*;
 
 const TICK: Duration = Duration::from_millis(100);
 
+#[derive(Clone, Copy)]
+struct Watch;
+
+impl<C: Context> blit::Interact<C> for Watch {
+    type State = ();
+    type Response = bool;
+
+    fn update(&self, _: &mut (), cx: &mut blit::InteractCx<'_, C::Scalar>) -> bool {
+        cx.hovered()
+    }
+}
+
 /// a node with an interval, `grow` makes it taller on every tick
 fn page(ui: Ui<'_>, grow: bool) {
     let mut root = ui.layout(Column);
     let mut node = root.child().item(0.0).ui();
+    // an interactive node: its flag is set when the layout resolves
+    node.interact(Watch);
     let ticks = node.interval(TICK).count();
     let height = if grow { 10.0 + ticks as f32 } else { 10.0 };
     node.insert(Fill('t', Size::new(20.0, height)));

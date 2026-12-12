@@ -614,15 +614,15 @@ impl<C: Context> Tree<C> {
                 self.has_custom_order = true;
             }
         }
+        paint::resolve_order(self, &scratch);
+        paint::resolve_clips(self);
+        // interactions bind against this build
+        interact::resolve(self);
         // a build nothing but a timer or a requested frame woke, that left the tree as it was, has no new
         // layout to settle interactions against: the next build would see what this one saw
         if self.settle && self.quiet && matches!(self.focus, FocusRequest::Keep) && self.same_tree() {
             self.settle = false;
         }
-        paint::resolve_order(self, &scratch);
-        paint::resolve_clips(self);
-        // interactions bind against this build
-        interact::resolve(self);
         self.semantics.resolve(
             &self.nodes,
             &self.placements,
