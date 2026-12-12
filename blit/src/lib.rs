@@ -477,6 +477,10 @@ impl<C: Context> Tree<C> {
     /// rebuilds the tree for one input
     ///
     /// call [`Self::layout`] after every build, as the next build reads that layout
+    ///
+    /// a build woken by nothing but a timer or a requested frame, that leaves the nodes, their places, what a
+    /// pointer can hit and focus as they were, is not followed by a settling build. a widget that stores
+    /// something in a build and expects the next build to read it must call [`Ui::request_frame`]
     pub fn build<R>(
         &mut self,
         context: &mut C,
@@ -615,12 +619,21 @@ impl<C: Context> Tree<C> {
             }
         }
         paint::resolve_order(self, &scratch);
+        self.interaction.begin_clips();
         paint::resolve_clips(self);
-        // interactions bind against this build
+        // interactions bind against this build, and may move focus
+        let focus_before = self.interaction.focused;
         interact::resolve(self);
         // a build nothing but a timer or a requested frame woke, that left the tree as it was, has no new
-        // layout to settle interactions against: the next build would see what this one saw
-        if self.settle && self.quiet && matches!(self.focus, FocusRequest::Keep) && self.same_tree() {
+        // layout to settle interactions against: the next build would see what this one saw. what a pointer
+        // can hit and where focus is are compared as resolved, so inert, stacking, touch margins, clips and
+        // focus changes all count
+        if self.settle
+            && self.quiet
+            && self.interaction.focused == focus_before
+            && self.interaction.hits_unchanged()
+            && self.same_tree()
+        {
             self.settle = false;
         }
         self.semantics.resolve(

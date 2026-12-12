@@ -93,3 +93,64 @@ fn a_resize_settles() {
     frame(&mut tree, &mut context, Duration::ZERO, Input::None, false);
     assert!(tree.has_pending_redraw());
 }
+
+#[derive(Clone, Copy, PartialEq)]
+enum Change {
+    Nothing,
+    Focus,
+    Inert,
+}
+
+/// the same interactive node every frame, which a tick marks inert or asks to focus
+fn changing(ui: Ui<'_>, change: Change) -> bool {
+    let mut root = ui.layout(Column);
+    let mut node = root.child().item(0.0).ui();
+    node.interact(Watch);
+    let ticks = node.interval(TICK).count();
+    match change {
+        Change::Focus if ticks >= 1 => node.focus(),
+        Change::Inert if ticks >= 1 => {
+            node.inert();
+        }
+        _ => {}
+    }
+    node.insert(Fill('t', Size::new(20.0, 10.0)));
+    node.focused()
+}
+
+fn tick_after(change: Change) -> (bool, bool) {
+    let (mut tree, mut context) = tree(Size::new(40.0, 40.0));
+    let build = |tree: &mut Tree<TestContext>, context: &mut TestContext, at| {
+        render_inputs(tree, context, at, [Input::None], |ui| changing(ui, change))
+    };
+    build(&mut tree, &mut context, Duration::ZERO);
+    while tree.has_pending_redraw() {
+        build(&mut tree, &mut context, Duration::ZERO);
+    }
+    let on_tick = build(&mut tree, &mut context, TICK);
+    let pending = tree.has_pending_redraw();
+    let after = if pending {
+        build(&mut tree, &mut context, TICK)
+    } else {
+        on_tick
+    };
+    (pending, after)
+}
+
+#[test]
+fn a_tick_that_changes_nothing_but_asks_nothing_does_not_settle() {
+    assert_eq!(tick_after(Change::Nothing), (false, false));
+}
+
+#[test]
+fn a_tick_that_moves_focus_settles_and_focus_shows_without_new_input() {
+    let (pending, focused) = tick_after(Change::Focus);
+    assert!(pending, "focus moved, the next build shows it");
+    assert!(focused, "the settling build sees the node focused");
+}
+
+#[test]
+fn a_tick_that_makes_a_node_inert_settles() {
+    let (pending, _) = tick_after(Change::Inert);
+    assert!(pending, "hit testing changed with the same nodes and places");
+}

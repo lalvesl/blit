@@ -351,6 +351,9 @@ const UNRESOLVED: u32 = u32::MAX;
 #[derive(Default)]
 pub struct InteractionState<T> {
     pub clips: Vec<ResolvedClip<T>>,
+    // the clips and hit items of the layout before, for [`Self::hits_unchanged`]
+    old_clips: Vec<ResolvedClip<T>>,
+    old_hits: Vec<HitItem<T>>,
     pub deadline: Option<Duration>,
     pub focused: Option<Id>,
     // focus as the latest build saw it
@@ -796,6 +799,8 @@ pub fn resolve<C: Context>(tree: &mut Tree<C>) {
             scroll.target = None;
         }
     }
+    // kept for the comparison, swapped so nothing allocates
+    core::mem::swap(&mut tree.interaction.hits, &mut tree.interaction.old_hits);
     tree.interaction.hits.clear();
     if !tree.interaction.kinds.slots.is_empty() {
         let count = tree.nodes.len();
@@ -934,6 +939,30 @@ struct TrackedScroll {
     event: Option<ScrollEvent>,
     active: bool,
     cancelled: Option<Id>,
+}
+
+impl<T: Scalar> InteractionState<T> {
+    /// makes the clips of the layout about to be resolved the new ones, keeping the previous for comparing
+    pub fn begin_clips(&mut self) {
+        core::mem::swap(&mut self.clips, &mut self.old_clips);
+    }
+
+    /// whether the latest layout hit-tests exactly like the one before: the same widgets in the same stacking
+    /// order with the same reach (inert subtrees, touch margins, clips) as far as a pointer can tell
+    pub fn hits_unchanged(&self) -> bool {
+        self.hits.len() == self.old_hits.len()
+            && self.clips.len() == self.old_clips.len()
+            && self.hits.iter().zip(&self.old_hits).all(|(new, old)| {
+                new.id == old.id && new.area == old.area && new.clip.0 == old.clip.0 && new.node == old.node
+            })
+            && self.clips.iter().zip(&self.old_clips).all(|(new, old)| {
+                new.parent.0 == old.parent.0
+                    && new.depth == old.depth
+                    && new.area == old.area
+                    && new.radius == old.radius
+                    && new.bounds == old.bounds
+            })
+    }
 }
 
 #[derive(Clone, Copy)]
