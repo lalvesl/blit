@@ -363,6 +363,11 @@ impl<B: PixelBuffer, S: RenderStrategy<B>, D: DamageTracker> Renderer<B, S, D> {
         self.reset_frame();
     }
 
+    /// commands recorded since the last reset
+    pub fn command_count(&self) -> usize {
+        self.context.list.commands().len()
+    }
+
     /// disjoint dirty regions written by the last render
     pub fn damage(&mut self) -> impl Iterator<Item = PhysicalRect> + '_ {
         let screen = self.screen();

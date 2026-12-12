@@ -13,6 +13,10 @@ autotests = false
 [lib]
 name = "blit"
 
+[features]
+# per frame timings and counters, `Tree::last_frame_stats`. off by default, and then absent
+frame-stats = []
+
 [dev-dependencies]
 divan = "0.1.21"
 

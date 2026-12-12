@@ -139,6 +139,8 @@ mod paint;
 mod preferences;
 mod scratch;
 mod semantics;
+#[cfg(feature = "frame-stats")]
+pub mod stats;
 mod timer;
 mod ui;
 
@@ -357,6 +359,8 @@ pub struct Tree<C: Context> {
     settle: bool,
     /// the latest build had no input, a timer or a requested frame woke it
     quiet: bool,
+    #[cfg(feature = "frame-stats")]
+    stats: stats::Recorder,
 }
 
 impl<C: Context> Default for Tree<C> {
@@ -410,6 +414,8 @@ impl<C: Context> Default for Tree<C> {
             frame_requested: true,
             settle: false,
             quiet: false,
+            #[cfg(feature = "frame-stats")]
+            stats: stats::Recorder::default(),
         }
     }
 }
@@ -502,6 +508,11 @@ impl<C: Context> Tree<C> {
             _ => false,
         };
         self.settle = !settling;
+        #[cfg(feature = "frame-stats")]
+        let (stats_start, stats_text) = {
+            self.stats.begin_build(matches!(input, Input::None), settling);
+            (stats::now(), stats::TextTotals::read())
+        };
         self.frame_requested = false;
         // interactions update against the previous build's nodes
         if self.interaction.begin(&input, time, &self.nodes) {
@@ -566,7 +577,13 @@ impl<C: Context> Tree<C> {
         }
         let mut scratch = core::mem::take(&mut self.scratch);
         let old = self.slots.old(Id::ROOT).map_or(Slots::NONE, |node| node as u32);
+        #[cfg(feature = "frame-stats")]
+        let app_start = stats::now();
         let output = build(Ui::new(self, context, &scratch, root, old));
+        #[cfg(feature = "frame-stats")]
+        {
+            self.stats.current.app_ns += stats::now().saturating_sub(app_start);
+        }
         scratch.reset();
         self.scratch = scratch;
         // a scope this build did not make dies with the next one
@@ -577,11 +594,21 @@ impl<C: Context> Tree<C> {
             self.nodes.len() - 1,
             "a frame must have exactly one root"
         );
+        #[cfg(feature = "frame-stats")]
+        {
+            let current = &mut self.stats.current;
+            current.build_ns += stats::now().saturating_sub(stats_start);
+            current.text_build.add(stats::TextTotals::read().since(stats_text));
+            current.builds += 1;
+            current.nodes = self.nodes.len() as u32;
+        }
         output
     }
 
     /// resolves layout, positioning, clipping and interaction for the built tree
     pub fn layout(&mut self, context: &mut C) {
+        #[cfg(feature = "frame-stats")]
+        let (stats_start, stats_text) = (stats::now(), stats::TextTotals::read());
         let bump = core::mem::take(&mut self.bump);
         let mut scratch = core::mem::take(&mut self.scratch);
         layout::resolve(
@@ -594,6 +621,8 @@ impl<C: Context> Tree<C> {
             true,
         );
         layout::position(self);
+        #[cfg(feature = "frame-stats")]
+        let stats_placed = stats::now();
         for state in &mut self.motions {
             state.flying &= state.is_active();
         }
@@ -618,12 +647,18 @@ impl<C: Context> Tree<C> {
                 self.has_custom_order = true;
             }
         }
+        #[cfg(feature = "frame-stats")]
+        let stats_ordering = stats::now();
         paint::resolve_order(self, &scratch);
         self.interaction.begin_clips();
         paint::resolve_clips(self);
         // interactions bind against this build, and may move focus
         let focus_before = self.interaction.focused;
+        #[cfg(feature = "frame-stats")]
+        let stats_interact = stats::now();
         interact::resolve(self);
+        #[cfg(feature = "frame-stats")]
+        let stats_resolved = stats::now();
         // a build nothing but a timer or a requested frame woke, that left the tree as it was, has no new
         // layout to settle interactions against: the next build would see what this one saw. what a pointer
         // can hit and where focus is are compared as resolved, so inert, stacking, touch margins, clips and
@@ -649,6 +684,30 @@ impl<C: Context> Tree<C> {
         scratch.reset();
         self.scratch = scratch;
         self.bump = bump;
+        #[cfg(feature = "frame-stats")]
+        self.record_layout(
+            stats_start,
+            [stats_placed, stats_ordering, stats_interact, stats_resolved],
+            stats_text,
+        );
+    }
+
+    /// adds the layout that just ran to the stats of the frame
+    #[cfg(feature = "frame-stats")]
+    fn record_layout(&mut self, start: u64, marks: [u64; 4], text: stats::TextTotals) {
+        let end = stats::now();
+        let visible = (0..self.nodes.len())
+            .filter(|&node| self.visible_part(self.placements[node], node).is_some())
+            .count() as u32;
+        let current = &mut self.stats.current;
+        current.layout_ns += end.saturating_sub(start);
+        current.layout_place_ns += marks[0].saturating_sub(start);
+        current.layout_order_ns += marks[2].saturating_sub(marks[1]);
+        current.interact_ns += marks[3].saturating_sub(marks[2]);
+        current.semantics_ns += end.saturating_sub(marks[3]);
+        current.text_layout.add(stats::TextTotals::read().since(text));
+        current.visible_nodes = visible;
+        current.hover = self.interaction.hover_key();
     }
 
     /// whether the latest layout holds the same nodes, interactive or not, in the same places as the one before
@@ -672,11 +731,39 @@ impl<C: Context> Tree<C> {
     ) {
         let mut bump = core::mem::take(&mut self.bump);
         let mut scratch = core::mem::take(&mut self.scratch);
-        paint::paint(self, &bump, &scratch, context, push_clip, pop_clip);
+        #[cfg(feature = "frame-stats")]
+        let (stats_start, stats_text) = (stats::now(), stats::TextTotals::read());
+        #[allow(unused_variables)]
+        let counts = paint::paint(self, &bump, &scratch, context, push_clip, pop_clip);
         scratch.reset();
         self.scratch = scratch;
         bump.clear();
         self.bump = bump;
+        #[cfg(feature = "frame-stats")]
+        {
+            let current = &mut self.stats.current;
+            current.paint_ns += stats::now().saturating_sub(stats_start);
+            current.text_paint.add(stats::TextTotals::read().since(stats_text));
+            current.painted_nodes = counts.painted;
+            current.painters = counts.painters;
+            current.outside_nodes = counts.outside_nodes;
+            current.outside_painters = counts.outside_painters;
+            self.stats.end_frame();
+        }
+    }
+
+    /// what the latest frame cost, from its first build to the end of its paint
+    ///
+    /// the host fills in what it runs itself with [`Self::last_frame_stats_mut`]
+    #[cfg(feature = "frame-stats")]
+    pub fn last_frame_stats(&self) -> &stats::FrameStats {
+        &self.stats.last
+    }
+
+    /// the stats of the latest frame, for the host to add its raster and presentation costs
+    #[cfg(feature = "frame-stats")]
+    pub fn last_frame_stats_mut(&mut self) -> &mut stats::FrameStats {
+        &mut self.stats.last
     }
 
     /// the system preferences in effect for the current build

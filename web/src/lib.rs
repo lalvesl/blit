@@ -78,6 +78,8 @@ mod ime;
 mod mirror;
 #[cfg(target_arch = "wasm32")]
 mod preferences;
+#[cfg(feature = "frame-stats")]
+mod profile;
 #[cfg(target_arch = "wasm32")]
 mod text;
 #[cfg(target_arch = "wasm32")]

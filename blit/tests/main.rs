@@ -24,6 +24,8 @@ mod interact;
 mod preferences;
 mod semantics;
 mod settle;
+#[cfg(feature = "frame-stats")]
+mod stats;
 mod tree;
 mod visible;
 

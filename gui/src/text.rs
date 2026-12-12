@@ -72,6 +72,84 @@ pub trait TextSystem: 'static {
     }
 }
 
+/// a text system that times what it forwards to another, into [`blit::stats`]
+#[cfg(feature = "frame-stats")]
+pub struct Profiled(pub alloc::boxed::Box<dyn TextSystem>);
+
+#[cfg(feature = "frame-stats")]
+impl TextSystem for Profiled {
+    fn text_run(&mut self, text: &str, style: TextStyle) -> TextRun {
+        let start = blit::stats::now();
+        let run = self.0.text_run(text, style);
+        blit::stats::add_text(blit::stats::TEXT_SHAPE, blit::stats::now().saturating_sub(start));
+        run
+    }
+
+    fn rich_text(&mut self, text: &str, spans: &[Span<'_>], style: TextStyle) -> TextRun {
+        let start = blit::stats::now();
+        let run = self.0.rich_text(text, spans, style);
+        blit::stats::add_text(blit::stats::TEXT_SHAPE, blit::stats::now().saturating_sub(start));
+        run
+    }
+
+    fn measure(&mut self, text: TextRun, max_width: Option<f32>, options: TextOptions) -> Fit<LogicalSize> {
+        let start = blit::stats::now();
+        let fit = self.0.measure(text, max_width, options);
+        blit::stats::add_text(blit::stats::TEXT_MEASURE, blit::stats::now().saturating_sub(start));
+        fit
+    }
+
+    fn offset_at_position(&mut self, area: LogicalRect, request: &TextRequest, position: LogicalPoint) -> usize {
+        self.0.offset_at_position(area, request, position)
+    }
+
+    fn caret_rect(&mut self, area: LogicalRect, request: &TextRequest, offset: usize, upstream: bool) -> LogicalRect {
+        self.0.caret_rect(area, request, offset, upstream)
+    }
+
+    fn range_rects<'a>(
+        &mut self,
+        area: LogicalRect,
+        request: &TextRequest,
+        range: Range<usize>,
+        scratch: &'a ScratchBuffer,
+    ) -> Scratch<'a, LogicalRect> {
+        self.0.range_rects(area, request, range, scratch)
+    }
+
+    fn resolve<'a>(
+        &mut self,
+        area: LogicalRect,
+        request: &TextRequest,
+        scale: f32,
+        scratch: &'a ScratchBuffer,
+    ) -> Scratch<'a, PositionedGlyph> {
+        let start = blit::stats::now();
+        let glyphs = self.0.resolve(area, request, scale, scratch);
+        blit::stats::add_text(blit::stats::TEXT_RESOLVE, blit::stats::now().saturating_sub(start));
+        glyphs
+    }
+
+    fn rasterize(&mut self, key: GlyphKey) -> GlyphImage {
+        let start = blit::stats::now();
+        let image = self.0.rasterize(key);
+        blit::stats::add_text(blit::stats::TEXT_RASTER, blit::stats::now().saturating_sub(start));
+        image
+    }
+
+    fn finish_frame(&mut self) {
+        self.0.finish_frame();
+    }
+
+    fn set_text_scale(&mut self, scale: f32) {
+        self.0.set_text_scale(scale);
+    }
+
+    fn text_scale(&self) -> f32 {
+        self.0.text_scale()
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct PositionedGlyph {
     pub key: GlyphKey,

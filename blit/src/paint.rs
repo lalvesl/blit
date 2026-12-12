@@ -57,13 +57,8 @@ pub fn insert_paint<C: Context, F>(tree: &mut Tree<C>, node: NodeId, paint: F)
 where
     F: Fn(&mut PaintCx<'_, C>, Rect<C::Scalar>) + 'static,
 {
-    fn run<C: Context, F>(
-        bump: &BumpArena,
-        scratch: &ScratchBuffer,
-        id: BumpId,
-        context: &mut C,
-        area: Rect<C::Scalar>,
-    ) where
+    fn run<C: Context, F>(bump: &BumpArena, scratch: &ScratchBuffer, id: BumpId, context: &mut C, area: Rect<C::Scalar>)
+    where
         F: Fn(&mut PaintCx<'_, C>, Rect<C::Scalar>) + 'static,
     {
         (bump.load::<F>(id))(&mut PaintCx { scratch, context }, area);
@@ -185,6 +180,16 @@ pub fn resolve_clips<C: Context>(tree: &mut Tree<C>) {
     }
 }
 
+/// what a paint ran, counted only with the `frame-stats` feature
+#[derive(Clone, Copy, Default)]
+#[cfg_attr(not(feature = "frame-stats"), allow(dead_code))]
+pub struct PaintCounts {
+    pub painted: u32,
+    pub painters: u32,
+    pub outside_nodes: u32,
+    pub outside_painters: u32,
+}
+
 pub fn paint<C: Context>(
     tree: &Tree<C>,
     bump: &BumpArena,
@@ -192,7 +197,9 @@ pub fn paint<C: Context>(
     context: &mut C,
     mut push_clip: impl FnMut(&mut C, Rect<C::Scalar>, Corners<C::Scalar>),
     mut pop_clip: impl FnMut(&mut C),
-) {
+) -> PaintCounts {
+    #[allow(unused_mut)]
+    let mut counts = PaintCounts::default();
     // the clips applied to the context, at most every clip deep
     let mut active = scratch.alloc::<ResolvedClipId>(tree.interaction.clips.len());
     let mut set = |context: &mut C, target: ResolvedClipId| {
@@ -251,17 +258,39 @@ pub fn paint<C: Context>(
             continue;
         }
         set(context, resolved_clip);
+        #[cfg(feature = "frame-stats")]
+        let outside = {
+            let margin = C::Scalar::from_f32(crate::stats::MARGIN);
+            let grown = Rect::new(
+                area.x - margin,
+                area.y - margin,
+                area.width + margin + margin,
+                area.height + margin + margin,
+            );
+            counts.painted += 1;
+            tree.visible_part(grown, node).is_none()
+        };
         let mut index = tree.paints[last].next.0 as usize;
         loop {
             let stored = tree.paints[index];
             (stored.run)(bump, scratch, stored.bump_id, context, area);
+            #[cfg(feature = "frame-stats")]
+            {
+                counts.painters += 1;
+                counts.outside_painters += u32::from(outside);
+            }
             if index == last {
                 break;
             }
             index = stored.next.0 as usize;
         }
+        #[cfg(feature = "frame-stats")]
+        {
+            counts.outside_nodes += u32::from(outside);
+        }
     }
     set(context, ResolvedClipId::NONE);
+    counts
 }
 
 #[derive(Clone, Copy, Default)]

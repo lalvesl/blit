@@ -362,6 +362,8 @@ impl Host {
 
     /// the desktop `redraw`
     fn redraw(&mut self) {
+        #[cfg(feature = "frame-stats")]
+        let entry = crate::profile::now();
         self.sync_size();
         if self.context.poll_images() > 0 {
             self.tree.request_frame();
@@ -376,6 +378,8 @@ impl Host {
         if self.inputs.is_empty() && !self.tree.has_pending_redraw() && !timer_due && !self.paste_ready() {
             return;
         }
+        #[cfg(feature = "frame-stats")]
+        let (redraw_start, queued) = (crate::profile::now(), self.inputs.len() as u32);
         let (width, height) = (self.canvas.width(), self.canvas.height());
         let info = FrameInfo::new(Size::new(width as f32 / self.scale, height as f32 / self.scale))
             .obscured_bottom(self.obscured_bottom);
@@ -410,8 +414,37 @@ impl Host {
             },
         );
         // the buffer lives across frames, so it holds the previous one
+        #[cfg(feature = "frame-stats")]
+        let (raster_start, raster_text) = (crate::profile::now(), blit::stats::TextTotals::read());
+        #[cfg(feature = "frame-stats")]
+        let commands = self.context.renderer.command_count();
         self.context.renderer.render(1);
+        #[cfg(feature = "frame-stats")]
+        let (damage_px, present_px) = {
+            let renderer = &mut self.context.renderer;
+            let screen = renderer.screen();
+            let (mut sum, mut bounds) = (0u64, None::<(i32, i32, i32, i32)>);
+            for rect in renderer.damage() {
+                let (x0, y0) = (rect.x.max(0), rect.y.max(0));
+                let (x1, y1) = (
+                    (rect.x + rect.width).min(screen.width),
+                    (rect.y + rect.height).min(screen.height),
+                );
+                if x0 < x1 && y0 < y1 {
+                    sum += ((x1 - x0) as u64) * ((y1 - y0) as u64);
+                    bounds = Some(bounds.map_or((x0, y0, x1, y1), |(a, b, c, d)| {
+                        (a.min(x0), b.min(y0), c.max(x1), d.max(y1))
+                    }));
+                }
+            }
+            let copied = bounds.map_or(0, |(a, b, c, d)| ((c - a) as u64) * ((d - b) as u64));
+            (sum, copied)
+        };
+        #[cfg(feature = "frame-stats")]
+        let present_start = crate::profile::now();
         self.present();
+        #[cfg(feature = "frame-stats")]
+        let present_end = crate::profile::now();
         let physical = f64::from(self.scale) / self.pixels_per_css;
         self.forms.update(&self.tree, physical, self.ime.composing_field());
         for form in std::mem::take(&mut self.submits) {
@@ -436,6 +469,29 @@ impl Host {
             physical,
             form.as_ref().map(|(element, field)| (element, *field)),
         );
+        #[cfg(feature = "frame-stats")]
+        {
+            let stats = self.tree.last_frame_stats_mut();
+            stats.text_raster = blit::stats::TextTotals::read().since(raster_text);
+            stats.commands = commands as u32;
+            stats.damage_px = damage_px;
+            stats.present_px = present_px;
+            let stats = *stats;
+            crate::profile::publish(
+                &stats,
+                &crate::profile::Host {
+                    redraw_ns: crate::profile::now().saturating_sub(entry),
+                    pre_ns: redraw_start.saturating_sub(entry),
+                    post_ns: crate::profile::now().saturating_sub(present_end),
+                    raster_ns: present_start.saturating_sub(raster_start),
+                    present_ns: present_end.saturating_sub(present_start),
+                    inputs: queued,
+                    scale: self.scale,
+                    width,
+                    height,
+                },
+            );
+        }
     }
 
     /// copies the union of the damaged rectangles into the canvas

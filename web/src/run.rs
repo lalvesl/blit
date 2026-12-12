@@ -46,6 +46,10 @@ pub fn run(
         )),
         TextBackend::Custom(text) => text,
     };
+    #[cfg(feature = "frame-stats")]
+    let text: Box<dyn blit_gui::text::TextSystem> = Box::new(blit_gui::text::Profiled(text));
+    #[cfg(feature = "frame-stats")]
+    crate::profile::init();
     let ime = Ime::new(&canvas)?;
     let forms = Forms::new(&canvas)?;
     let mirror = Mirror::new(&canvas)?;

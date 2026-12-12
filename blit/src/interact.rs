@@ -942,6 +942,16 @@ struct TrackedScroll {
 }
 
 impl<T: Scalar> InteractionState<T> {
+    /// the widget under the mouse in the latest layout as a number, zero for none
+    #[cfg(feature = "frame-stats")]
+    pub fn hover_key(&self) -> u64 {
+        self.mouse_position
+            .and_then(|position| hit(&self.hits, &self.clips, position))
+            .map_or(0, |hit| {
+                (u64::from(hit.id.slot) << 32) | u64::from(hit.id.generation.get())
+            })
+    }
+
     /// makes the clips of the layout about to be resolved the new ones, keeping the previous for comparing
     pub fn begin_clips(&mut self) {
         core::mem::swap(&mut self.clips, &mut self.old_clips);

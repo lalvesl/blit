@@ -11,5 +11,9 @@ blit.workspace = true
 hashbrown.workspace = true
 libm.workspace = true
 
+[features]
+# times a text system, see `text::Profiled`
+frame-stats = ["blit/frame-stats"]
+
 [lints]
 workspace = true
