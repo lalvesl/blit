@@ -4,7 +4,7 @@
 //! (raster, presenting) through [`Tree::last_frame_stats_mut`](crate::Tree::last_frame_stats_mut). without
 //! the feature none of it exists
 
-use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicUsize, Ordering};
 
 /// the clock the stats read, nanoseconds from any fixed origin
 static CLOCK: AtomicUsize = AtomicUsize::new(0);
@@ -37,14 +37,59 @@ pub const TEXT_HIT: usize = 4;
 pub const TEXT_MISS: usize = 5;
 pub const TEXT_KINDS: usize = 6;
 
-static TEXT_NS: [AtomicU64; TEXT_KINDS] = [const { AtomicU64::new(0) }; TEXT_KINDS];
-static TEXT_CALLS: [AtomicU64; TEXT_KINDS] = [const { AtomicU64::new(0) }; TEXT_KINDS];
+static TEXT_NS: [Counter; TEXT_KINDS] = [const { Counter::new() }; TEXT_KINDS];
+static TEXT_CALLS: [Counter; TEXT_KINDS] = [const { Counter::new() }; TEXT_KINDS];
+
+/// a `u64` that only grows, shared by `static`s
+#[cfg(target_has_atomic = "64")]
+struct Counter(core::sync::atomic::AtomicU64);
+
+#[cfg(target_has_atomic = "64")]
+impl Counter {
+    const fn new() -> Self {
+        Self(core::sync::atomic::AtomicU64::new(0))
+    }
+
+    fn add(&self, value: u64) {
+        self.0.fetch_add(value, Ordering::Relaxed);
+    }
+
+    fn get(&self) -> u64 {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+/// without 64 bit atomics the counter is two 32 bit halves. a read that races an add that carries can be off by
+/// 2^32, which stats of a single threaded frame loop never meet
+#[cfg(not(target_has_atomic = "64"))]
+struct Counter(core::sync::atomic::AtomicU32, core::sync::atomic::AtomicU32);
+
+#[cfg(not(target_has_atomic = "64"))]
+impl Counter {
+    const fn new() -> Self {
+        Self(
+            core::sync::atomic::AtomicU32::new(0),
+            core::sync::atomic::AtomicU32::new(0),
+        )
+    }
+
+    fn add(&self, value: u64) {
+        let low = self.0.fetch_add(value as u32, Ordering::Relaxed);
+        let carry = u32::from(low.checked_add(value as u32).is_none());
+        self.1
+            .fetch_add(((value >> 32) as u32).wrapping_add(carry), Ordering::Relaxed);
+    }
+
+    fn get(&self) -> u64 {
+        (u64::from(self.1.load(Ordering::Relaxed)) << 32) | u64::from(self.0.load(Ordering::Relaxed))
+    }
+}
 
 /// records one text operation of `kind` that took `ns`
 #[inline]
 pub fn add_text(kind: usize, ns: u64) {
-    TEXT_NS[kind].fetch_add(ns, Ordering::Relaxed);
-    TEXT_CALLS[kind].fetch_add(1, Ordering::Relaxed);
+    TEXT_NS[kind].add(ns);
+    TEXT_CALLS[kind].add(1);
 }
 
 /// the text totals so far, nanoseconds then calls
@@ -58,8 +103,8 @@ impl TextTotals {
     pub fn read() -> Self {
         let mut totals = Self::default();
         for kind in 0..TEXT_KINDS {
-            totals.ns[kind] = TEXT_NS[kind].load(Ordering::Relaxed);
-            totals.calls[kind] = TEXT_CALLS[kind].load(Ordering::Relaxed);
+            totals.ns[kind] = TEXT_NS[kind].get();
+            totals.calls[kind] = TEXT_CALLS[kind].get();
         }
         totals
     }
@@ -99,13 +144,18 @@ pub struct FrameStats {
     pub app_ns: u64,
     /// every `Tree::layout`
     pub layout_ns: u64,
-    /// sizing and positioning, a part of `layout_ns`
+    /// the phases of the layout, which add up to `layout_ns` less the clock reads between them:
+    /// `layout_place_ns + layout_motion_ns + layout_order_ns + interact_ns + semantics_ns`
+    ///
+    /// sizing and positioning
     pub layout_place_ns: u64,
-    /// paint order and clips, a part of `layout_ns`
+    /// following the motions of the nodes and lifting those that fly, up to the paint order
+    pub layout_motion_ns: u64,
+    /// paint order and clips
     pub layout_order_ns: u64,
-    /// binding interactions, a part of `layout_ns`
+    /// binding interactions
     pub interact_ns: u64,
-    /// semantics, a part of `layout_ns`
+    /// semantics, with the settle check and dropping the animations, motions and timers nothing built
     pub semantics_ns: u64,
     /// `Tree::paint`, the painters recording their commands
     pub paint_ns: u64,

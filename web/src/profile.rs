@@ -1,6 +1,10 @@
 //! `window.__blitStats`, the cost of each frame, compiled only with the `frame-stats` feature
 //!
-//! `frames` holds one object per frame drawn, `reset()` empties it. durations are milliseconds
+//! `frames` holds one object per frame drawn, in order, `reset()` empties it. durations are milliseconds
+//!
+//! it keeps the latest `CAPACITY` frames. when it is full the oldest half goes in one `splice`, so a frame costs
+//! an amortised constant and a long run never grows the page without bound. read and `reset()` it at least every
+//! `CAPACITY / 2` frames (a little over a minute at 30 fps) to see them all
 
 use std::cell::OnceCell;
 
@@ -9,8 +13,8 @@ use js_sys::{Array, Function, Object, Reflect};
 use wasm_bindgen::{JsCast, JsValue};
 use web_time::Instant;
 
-/// frames kept, the oldest go first
-const CAPACITY: usize = 100_000;
+/// frames kept, the oldest half goes when it is full
+const CAPACITY: usize = 2_000;
 
 thread_local! {
     static ORIGIN: OnceCell<Instant> = const { OnceCell::new() };
@@ -28,6 +32,8 @@ pub fn init() {
     let _ = Reflect::set(&stats, &"frames".into(), &Array::new());
     let reset = Function::new_no_args("this.frames.length = 0");
     let _ = Reflect::set(&stats, &"reset".into(), &reset);
+    let trim = Function::new_with_args("count", "this.frames.splice(0, count)");
+    let _ = Reflect::set(&stats, &"trim".into(), &trim);
     let _ = Reflect::set(&window, &"__blitStats".into(), &stats);
 }
 
@@ -61,7 +67,10 @@ fn set(object: &Object, key: &str, value: JsValue) {
 }
 
 fn text(object: &Object, prefix: &str, totals: &TextTotals) {
-    for (index, kind) in ["shape", "measure", "resolve", "raster", "hit", "miss"].into_iter().enumerate() {
+    for (index, kind) in ["shape", "measure", "resolve", "raster", "hit", "miss"]
+        .into_iter()
+        .enumerate()
+    {
         set(object, &format!("{prefix}_{kind}_ms"), ms(totals.ns[index]));
         set(
             object,
@@ -89,6 +98,7 @@ pub fn publish(stats: &FrameStats, host: &Host) {
     set(&frame, "app_ms", ms(stats.app_ns));
     set(&frame, "layout_ms", ms(stats.layout_ns));
     set(&frame, "layout_place_ms", ms(stats.layout_place_ns));
+    set(&frame, "layout_motion_ms", ms(stats.layout_motion_ns));
     set(&frame, "layout_order_ms", ms(stats.layout_order_ns));
     set(&frame, "interact_ms", ms(stats.interact_ns));
     set(&frame, "semantics_ms", ms(stats.semantics_ns));
@@ -120,8 +130,10 @@ pub fn publish(stats: &FrameStats, host: &Host) {
     }
     set(&frame, "settled", JsValue::from_bool(stats.settled));
     set(&frame, "quiet", JsValue::from_bool(stats.quiet));
-    if frames.length() as usize >= CAPACITY {
-        frames.shift();
+    if frames.length() as usize >= CAPACITY
+        && let Ok(trim) = Reflect::get(&global, &"trim".into()).and_then(|trim| trim.dyn_into::<Function>())
+    {
+        let _ = trim.call1(&global, &JsValue::from_f64((CAPACITY / 2) as f64));
     }
     frames.push(&frame);
 }

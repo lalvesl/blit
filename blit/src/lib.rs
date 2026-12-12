@@ -702,6 +702,7 @@ impl<C: Context> Tree<C> {
         let current = &mut self.stats.current;
         current.layout_ns += end.saturating_sub(start);
         current.layout_place_ns += marks[0].saturating_sub(start);
+        current.layout_motion_ns += marks[1].saturating_sub(marks[0]);
         current.layout_order_ns += marks[2].saturating_sub(marks[1]);
         current.interact_ns += marks[3].saturating_sub(marks[2]);
         current.semantics_ns += end.saturating_sub(marks[3]);
