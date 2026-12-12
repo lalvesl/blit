@@ -704,9 +704,14 @@ impl<A: Application> ApplicationHandler<Event<A::Input>> for Runner<A> {
                 );
             }
             WindowEvent::CursorMoved { position, .. } => {
-                self.window.request_redraw();
                 self.cursor = Some(position);
                 let position = logical_position(position, self.scale());
+                // a move that changes nothing a widget can tell only updates the position the next frame reads. with
+                // input waiting a frame is coming and the move joins it
+                if self.inputs.is_empty() && !self.tree.pointer_move_needs_frame(position) {
+                    return;
+                }
+                self.window.request_redraw();
                 self.push_input(Input::MouseMove {
                     position,
                     modifiers: self.modifiers,

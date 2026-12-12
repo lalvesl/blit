@@ -106,6 +106,10 @@ impl<'label, T: Scalar> Popover<'_, 'label, T> {
                 let mut part = ui.node(backdrop_id);
                 let backdrop = part.interact(interact::press());
                 part.interact(BlockInput);
+                // leaving the trigger and the content closes it, which a move inside the backdrop can do
+                if self.close == PopoverClose::Exit {
+                    part.interact(interact::track());
+                }
                 backdrop
             };
             let (content_hovered, content_action) = {

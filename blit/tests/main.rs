@@ -20,6 +20,7 @@ mod animation;
 mod bump;
 mod focus;
 mod forms;
+mod hover;
 mod interact;
 mod lazy;
 mod preferences;

@@ -75,13 +75,39 @@ fn input_always_settles() {
         &mut tree,
         &mut context,
         Duration::ZERO,
-        Input::MouseMove {
+        Input::MouseDown {
             position: at,
+            button: MouseButton::Primary,
             modifiers: Modifiers::NONE,
         },
         false,
     );
     assert!(tree.has_pending_redraw());
+}
+
+#[test]
+fn a_hover_that_changes_nothing_else_does_not_settle() {
+    let (mut tree, mut context) = tree(Size::new(40.0, 40.0));
+    frame(&mut tree, &mut context, Duration::ZERO, Input::None, false);
+    settle(&mut tree, &mut context, Duration::ZERO, false);
+    let move_to = |x| Input::MouseMove {
+        position: Point::new(x, 5.0),
+        modifiers: Modifiers::NONE,
+    };
+    frame(&mut tree, &mut context, Duration::ZERO, move_to(5.0), false);
+    assert!(
+        !tree.has_pending_redraw(),
+        "the node was entered, the tree is as it was"
+    );
+    frame(&mut tree, &mut context, Duration::ZERO, Input::MouseLeave, false);
+    assert!(!tree.has_pending_redraw());
+    // a layout change with the move still settles
+    frame(&mut tree, &mut context, TICK, Input::None, true);
+    settle(&mut tree, &mut context, TICK, true);
+    frame(&mut tree, &mut context, TICK, Input::None, true);
+    settle(&mut tree, &mut context, TICK * 2, true);
+    frame(&mut tree, &mut context, TICK * 2, move_to(6.0), true);
+    assert!(tree.has_pending_redraw(), "the node grew with the move");
 }
 
 #[test]

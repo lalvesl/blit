@@ -5,6 +5,7 @@ pub mod keyboard;
 pub mod pinch;
 pub mod press;
 pub mod scroll;
+pub mod track;
 
 /// reports the action assistive technology asked of this widget
 pub fn action() -> action::Interact {
@@ -38,4 +39,9 @@ pub fn pinch() -> pinch::Interact {
 
 pub fn scroll() -> scroll::Interact {
     scroll::Interact::new()
+}
+
+/// follows every move of the pointer over this widget, see [`track::Interact`]
+pub fn track() -> track::Interact {
+    track::Interact
 }

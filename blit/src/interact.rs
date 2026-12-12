@@ -64,6 +64,17 @@ pub trait Interact<C: Context>: Copy + 'static {
     /// a host that leaves ctrl and wheel to the browser's page zoom asks [`crate::Tree::zoom_at`] where to take it
     const ZOOM: bool = false;
 
+    /// whether this interaction reads where the pointer moves to, wherever it goes over this widget
+    ///
+    /// a host draws a frame for a mouse or pen move only when the widget under the pointer changed (hover enters
+    /// or leaves), when a press, touch, drag or wheel sequence is live, or when the pointer is over a widget
+    /// with an interaction that sets this. any other move only updates the position that
+    /// [`crate::Ui::mouse_position`] reports, and the next frame, whatever wakes it, reads it. set it when the
+    /// widget does something with the position itself, such as a tooltip that follows the pointer or a value
+    /// shown under it, or with [`crate::input::Input::MouseMove`] events. hovering, pressing and dragging do not
+    /// need it
+    const TRACK: bool = false;
+
     /// update your state for this input and return the result
     ///
     /// the first call has no input or contacts
@@ -386,7 +397,9 @@ impl<T: Scalar> InteractionState<T> {
             *response = config.update(state, cx);
         }
 
-        let kind = self.kinds.register(TypeId::of::<K>(), update::<T, C, K>, K::ZOOM);
+        let kind = self
+            .kinds
+            .register(TypeId::of::<K>(), update::<T, C, K>, K::ZOOM, K::TRACK);
         match self.kinds.find(id, Some(kind)) {
             Ok(index) => {
                 self.kinds.mark_requested(index);
@@ -654,6 +667,42 @@ impl<T: Scalar> InteractionState<T> {
                     .get(slot.node as usize)
                     .is_some_and(|stored| hit.node <= stored.subtree_end)
         })
+    }
+
+    /// records a mouse or pen move that no frame carries, and says whether one is needed after all
+    ///
+    /// the position is kept either way, so the next build reads it. a frame is needed when the widget under the
+    /// pointer is not the one under it before (the hover chain follows from it), when a contact or a continuous
+    /// wheel sequence is live, or when a widget with an [`Interact::TRACK`] interaction holds the pointer
+    pub fn pointer_move_needs_frame(&mut self, position: Point<T>, nodes: &[StoredNode]) -> bool {
+        let previous = self.mouse_position.replace(position);
+        if !self.only_hovering() {
+            return true;
+        }
+        let now = hit(&self.hits, &self.clips, position);
+        let before = previous.and_then(|previous| hit(&self.hits, &self.clips, previous));
+        if now.map(|hit| (hit.id, hit.node)) != before.map(|hit| (hit.id, hit.node)) {
+            return true;
+        }
+        let Some(hit) = now else {
+            return false;
+        };
+        self.kinds.slots.iter().any(|slot| {
+            self.kinds.kinds[slot.kind as usize].track
+                && slot.node <= hit.node
+                && nodes
+                    .get(slot.node as usize)
+                    .is_some_and(|stored| hit.node <= stored.subtree_end)
+        })
+    }
+
+    /// whether no contact and no continuous wheel sequence is live, so a pointer move changes the hover and nothing else
+    pub fn only_hovering(&self) -> bool {
+        self.scroll.is_none_or(|scroll| !scroll.active)
+            && self
+                .contacts
+                .iter()
+                .all(|tracked| matches!(tracked.phase, Phase::Ended | Phase::Cancelled))
     }
 
     pub fn contact_position(&self, id: ContactId) -> Option<Point<T>> {
@@ -1057,6 +1106,7 @@ impl<T> Kinds<T> {
         type_id: TypeId,
         update: fn(&mut Kinds<T>, usize, &mut InteractCx<'_, T>),
         zoom: bool,
+        track: bool,
     ) -> u16 {
         let kind = self
             .kinds
@@ -1068,6 +1118,7 @@ impl<T> Kinds<T> {
                     type_id,
                     update,
                     zoom,
+                    track,
                     free: None,
                 });
                 self.kinds.len() - 1
@@ -1183,6 +1234,8 @@ struct Kind<T> {
     update: fn(&mut Kinds<T>, usize, &mut InteractCx<'_, T>),
     // takes ctrl and wheel or a pinch, see `Interact::ZOOM`
     zoom: bool,
+    // reads where the pointer moves, see `Interact::TRACK`
+    track: bool,
     // dead cells of this kind linked by byte offset plus one
     free: Option<NonZeroU32>,
 }

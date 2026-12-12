@@ -373,6 +373,8 @@ pub struct Tree<C: Context> {
     settle: bool,
     /// the latest build had no input, a timer or a requested frame woke it
     quiet: bool,
+    /// the latest build was woken by a mouse move or leave with no contact or wheel sequence live
+    hovering: bool,
     /// a lazy subtree stood in for its content in the latest layout and shows there
     lazy_stale: bool,
     #[cfg(feature = "frame-stats")]
@@ -436,6 +438,7 @@ impl<C: Context> Default for Tree<C> {
             frame_requested: true,
             settle: false,
             quiet: false,
+            hovering: false,
             lazy_stale: false,
             #[cfg(feature = "frame-stats")]
             stats: stats::Recorder::default(),
@@ -507,8 +510,9 @@ impl<C: Context> Tree<C> {
     ///
     /// call [`Self::layout`] after every build, as the next build reads that layout
     ///
-    /// a build woken by nothing but a timer or a requested frame, that leaves the nodes, their places, what a
-    /// pointer can hit and focus as they were, is not followed by a settling build. a widget that stores
+    /// a build woken by nothing but a timer or a requested frame, or by a mouse move or leave while no press, touch
+    /// or wheel sequence is live, that leaves the nodes, their places, what a pointer can hit and focus as they
+    /// were, is not followed by a settling build. a widget that stores
     /// something in a build and expects the next build to read it must call [`Ui::request_frame`]
     pub fn build<R>(
         &mut self,
@@ -541,6 +545,9 @@ impl<C: Context> Tree<C> {
         if self.interaction.begin(&input, time, &self.nodes) {
             self.navigate(&input);
         }
+        // a pointer move that only changes the hover, as far as the interactions can tell
+        self.hovering =
+            matches!(input, Input::MouseMove { .. } | Input::MouseLeave) && self.interaction.only_hovering();
         core::mem::swap(&mut self.nodes, &mut self.old_nodes);
         core::mem::swap(&mut self.marks, &mut self.old_marks);
         core::mem::swap(&mut self.placements, &mut self.old_placements);
@@ -697,7 +704,7 @@ impl<C: Context> Tree<C> {
         // can hit and where focus is are compared as resolved, so inert, stacking, touch margins, clips and
         // focus changes all count
         if self.settle
-            && self.quiet
+            && (self.quiet || self.hovering)
             && self.interaction.focused == focus_before
             && self.interaction.hits_unchanged()
             && self.same_tree()
@@ -818,6 +825,21 @@ impl<C: Context> Tree<C> {
             .filter_map(TimerState::deadline)
             .chain(self.interaction.deadline)
             .min()
+    }
+
+    /// takes a mouse or pen move from a host and says whether it needs a frame
+    ///
+    /// call it instead of building [`Input::MouseMove`] for every move. it stores the position, so a `false`
+    /// needs no frame at all: the next build, woken by anything, reads it through [`Ui::mouse_position`]. it is `true`
+    /// when the widget under the pointer changed (so the hover chain did: it enters or leaves a widget), when a
+    /// press, touch, drag or wheel sequence is live, and when the pointer is over a widget that asked to follow
+    /// it with [`Interact::TRACK`]. when it is `true` the host builds the move as usual. a host that has input
+    /// queued builds without asking. leaving the window is [`Input::MouseLeave`], always built
+    ///
+    /// the answer goes by the latest layout, so call it only while no build is pending, or let the pending one
+    /// run first: a move that is skipped while the layout is about to change is still read by that build
+    pub fn pointer_move_needs_frame(&mut self, position: Point<C::Scalar>) -> bool {
+        self.interaction.pointer_move_needs_frame(position, &self.nodes)
     }
 
     /// whether a widget that takes a zoom gesture (see [`Interact::ZOOM`]) holds `position` in the latest layout
