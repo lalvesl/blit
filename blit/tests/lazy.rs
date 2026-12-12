@@ -55,6 +55,10 @@ struct Page {
     focused: Cell<Option<usize>>,
     /// a section without a focusable node
     plain: Option<usize>,
+    /// no section has a focusable node
+    focusless: bool,
+    /// a section that is not built at all, as if the app dropped it
+    hidden: Option<usize>,
     /// a section that holds an open overlay, a node outside the flow
     overlay: Option<usize>,
 }
@@ -85,6 +89,9 @@ impl Page {
         let mut content = panel.layout(Scrolled(self.offset));
         let mut list = content.child().ui().layout(Column);
         for index in 0..SECTIONS {
+            if self.hidden == Some(index) {
+                continue;
+            }
             let ui = list.child().key(Scope::ROOT, index).item(0.0).ui();
             Lazy::new()
                 .version(self.version)
@@ -93,7 +100,7 @@ impl Page {
                 .build(ui, |mut ui| {
                     self.built.borrow_mut().push(index);
                     ui.interact(Watch(|_| false));
-                    ui.semantics(Semantics::new(Role::Button).focusable(self.plain != Some(index)));
+                    ui.semantics(Semantics::new(Role::Button).focusable(self.plain != Some(index) && !self.focusless));
                     if self.focus.get() == Some(index) {
                         ui.focus();
                     }
@@ -826,4 +833,149 @@ fn lazy_subtrees_nest() {
         nested(&mut tree, &mut context, 0.0, &rows);
     }
     assert!(rows.borrow().iter().all(|&(section, _)| section < 2));
+}
+
+/// frames until the tree asks for none, at most `limit`, returns how many it took
+fn frames_until_idle(page: &Page, tree: &mut Tree<TestContext>, context: &mut TestContext, limit: usize) -> usize {
+    for frames in 0..limit {
+        if !tree.has_pending_redraw() {
+            return frames;
+        }
+        page.frame(tree, context);
+    }
+    panic!("the tree still asks for frames after {limit}");
+}
+
+#[test]
+fn tab_through_sections_with_nothing_to_focus_ends_and_the_tree_is_idle() {
+    for shift in [false, true] {
+        let (mut tree, mut context) = tree(Size::new(20.0, VIEW));
+        let page = Page {
+            focusless: true,
+            ..Page::default()
+        };
+        measured(&page, &mut tree, &mut context);
+        frames_until_idle(&page, &mut tree, &mut context, 10);
+        page.frame_at(&mut tree, &mut context, Duration::ZERO, tab(shift));
+        // one section a build, there are eight of them, then the chain comes round and stops
+        frames_until_idle(&page, &mut tree, &mut context, 40);
+        assert_eq!(page.focused.get(), None, "focus stays where it was");
+        assert_eq!(tree.next_timer_deadline(), None);
+        // nothing asks for frames, whatever the hold of the sections that were built along the way
+        for _ in 0..10 {
+            page.frame(&mut tree, &mut context);
+        }
+        assert!(!tree.has_pending_redraw());
+    }
+}
+
+#[test]
+fn a_trap_holding_only_an_empty_lazy_subtree_is_idle_after_tab() {
+    let (mut tree, mut context) = tree(Size::new(20.0, VIEW));
+    let build = |ui: Ui<'_>| {
+        let mut root = ui.layout(Column);
+        root.child().item(0.0).insert(Fill('f', Size::new(20.0, 100.0)));
+        let mut dialog = root.child().item(0.0).ui();
+        dialog.focus_scope(blit::FocusScope::Trap);
+        let mut inner = dialog.layout(Column);
+        let ui = inner.child().item(0.0).ui();
+        Lazy::new().build(ui, |_| {});
+    };
+    for _ in 0..4 {
+        render(&mut tree, &mut context, build);
+    }
+    for shift in [false, true, false] {
+        render_inputs(&mut tree, &mut context, Duration::ZERO, [tab(shift)], build);
+        for _ in 0..20 {
+            if !tree.has_pending_redraw() {
+                break;
+            }
+            render(&mut tree, &mut context, build);
+        }
+        assert!(!tree.has_pending_redraw(), "idle after Tab (shift {shift})");
+    }
+}
+
+#[test]
+fn a_chain_to_a_section_that_goes_away_does_not_focus_what_takes_its_place() {
+    let (mut tree, mut context) = tree(Size::new(20.0, VIEW));
+    let mut page = Page::default();
+    measured(&page, &mut tree, &mut context);
+    page.focus.set(Some(1));
+    page.frame(&mut tree, &mut context);
+    page.focus.set(None);
+    page.frame(&mut tree, &mut context);
+    assert_eq!(page.focused.get(), Some(1));
+    // Tab goes for section 2, which the app does not build in that very build
+    page.hidden = Some(2);
+    page.frame_at(&mut tree, &mut context, Duration::ZERO, tab(false));
+    page.hidden = None;
+    for _ in 0..8 {
+        page.frame(&mut tree, &mut context);
+    }
+    assert_eq!(
+        page.focused.get(),
+        Some(1),
+        "focus stayed, section 2 is not entered later on its own"
+    );
+}
+
+#[test]
+fn a_second_tab_goes_on_from_the_section_the_first_was_entering() {
+    let (mut tree, mut context) = tree(Size::new(20.0, VIEW));
+    let page = Page::default();
+    measured(&page, &mut tree, &mut context);
+    page.focus.set(Some(0));
+    page.frame(&mut tree, &mut context);
+    page.focus.set(None);
+    page.frame(&mut tree, &mut context);
+    // the two Tabs come in one batch, before the chain has done a build in between
+    render_inputs(
+        &mut tree,
+        &mut context,
+        Duration::ZERO,
+        [tab(false), tab(false), tab(false)],
+        |ui| page.build(ui),
+    );
+    page.frame(&mut tree, &mut context);
+    page.frame(&mut tree, &mut context);
+    assert_eq!(page.focused.get(), Some(3), "three steps, from 0 to 3");
+}
+
+#[test]
+fn entering_a_section_goes_to_the_stop_tab_reaches_first_in_it() {
+    let (mut tree, mut context) = tree(Size::new(20.0, VIEW));
+    let focused = Cell::new(None);
+    let build = |ui: Ui<'_>| {
+        focused.set(None);
+        let mut root = ui.layout(Column);
+        root.child().item(0.0).insert(Fill('f', Size::new(20.0, 100.0)));
+        let ui = root.child().item(0.0).ui();
+        Lazy::new().build(ui, |ui| {
+            let mut rows = ui.layout(Column);
+            for (key, tab_index) in [(0usize, 0), (1, 2), (2, 1)] {
+                let mut row = rows.child().key(Scope::ROOT, key).item(0.0).ui();
+                row.semantics(Semantics::new(Role::Button).focusable(true));
+                row.tab_index(tab_index);
+                if row.focused() {
+                    focused.set(Some(key));
+                }
+                row.interact(Watch(|_| false));
+                row.insert(Fill('r', Size::new(20.0, ROW)));
+            }
+        });
+    };
+    for _ in 0..4 {
+        render(&mut tree, &mut context, build);
+    }
+    // the one with tab index 1 comes first, then 2, then the one without
+    render_inputs(&mut tree, &mut context, Duration::ZERO, [tab(false)], build);
+    render(&mut tree, &mut context, build);
+    render(&mut tree, &mut context, build);
+    assert_eq!(focused.get(), Some(2));
+    render_inputs(&mut tree, &mut context, Duration::ZERO, [tab(true)], build);
+    render(&mut tree, &mut context, build);
+    render(&mut tree, &mut context, build);
+    // Shift+Tab from the first in the order wraps to the last, the one without an index
+    assert_eq!(focused.get(), Some(0));
 }

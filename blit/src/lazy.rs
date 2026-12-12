@@ -126,6 +126,31 @@ pub(crate) struct LazyState<T> {
 /// builds that follow a wake, enough for a request that reads the area of a node two frames after
 const HOLD: u8 = 3;
 
+/// focus entering lazy subtrees, one built at a time
+pub(crate) struct Chain {
+    /// the subtree focus enters next
+    pub id: Id,
+    pub backward: bool,
+    /// every subtree of the chain so far, so one that comes round again ends it
+    pub visited: alloc::vec::Vec<Id>,
+    /// builds that passed with the subtree still a stand-in
+    pub waits: u8,
+    /// where focus was when the chain began, a chain does not outlive focus moving on its own
+    pub origin: Option<Id>,
+}
+
+impl Chain {
+    pub fn new(id: Id, backward: bool, origin: Option<Id>) -> Self {
+        Self {
+            id,
+            backward,
+            visited: alloc::vec![id],
+            waits: 0,
+            origin,
+        }
+    }
+}
+
 /// builds the lazy node `id` in this and the next builds
 pub(crate) fn hold<T>(lazies: &mut [LazyState<T>], id: Id) {
     if let Ok(index) = lazies.binary_search_by_key(&id, |state| state.id) {
@@ -188,7 +213,7 @@ impl<C: Context> Tree<C> {
         let measured_width = self.lazies[index].size.width;
         let stale_width = known && self.old_placements[old].width != measured_width;
         if known && matches!(&self.input, Input::Action { node, action: Action::Focus } if *node == id) {
-            self.lazy_enter = Some((id, false));
+            self.lazy_enter = Some(Chain::new(id, false, self.interaction.focused));
         }
         let engaged = if known {
             self.lazy_engaged(old)
@@ -224,7 +249,7 @@ impl<C: Context> Tree<C> {
     /// builds the lazy node `id` for the next frames and has focus enter it, from its end when `backward`
     pub(crate) fn wake_lazy(&mut self, id: Id, backward: bool) {
         hold(&mut self.lazies, id);
-        self.lazy_enter = Some((id, backward));
+        self.lazy_enter = Some(Chain::new(id, backward, self.interaction.focused));
         self.frame_requested = true;
     }
 

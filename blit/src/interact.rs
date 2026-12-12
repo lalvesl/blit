@@ -794,21 +794,38 @@ pub fn resolve<C: Context>(tree: &mut Tree<C>) {
     tree.interaction.focused = tree
         .navigation
         .resolve(&tree.nodes, tree.interaction.focused, cleared, node);
-    // focus asked to enter a lazy subtree that has been built by now
-    if let Some((lazy, backward)) = tree.lazy_enter
-        && let Some(start) = tree.slots.node(lazy).map(|start| start.index())
-        && !crate::lazy::inside(&tree.ghosts, start as u32)
+    // focus asked to enter a lazy subtree, one that is built by now
+    if let Some(mut chain) = tree.lazy_enter.take()
+        && chain.origin == tree.interaction.focused
     {
-        tree.lazy_enter = None;
-        let end = tree.nodes[start].subtree_end;
-        match tree.navigation.enter(start as u32, end, backward) {
-            Some(crate::focus::LazyEntry::Focus(id)) => tree.interaction.focused = Some(id),
-            Some(crate::focus::LazyEntry::Lazy(next)) => {
-                crate::lazy::hold(&mut tree.lazies, next);
-                tree.lazy_enter = Some((next, backward));
-                tree.frame_requested = true;
-            }
+        match tree.slots.node(chain.id).map(|start| start.index()) {
+            // the node went away before it was built: nothing to enter, and a node that takes its id later does
+            // not get focus either
             None => {}
+            Some(start) if crate::lazy::within(&tree.ghosts, start as u32) => {
+                // still a stand-in, its build is held and comes next. a few builds are all it is given
+                chain.waits += 1;
+                if chain.waits < 4 {
+                    tree.lazy_enter = Some(chain);
+                }
+            }
+            Some(start) => {
+                let end = tree.nodes[start].subtree_end;
+                match tree.navigation.enter(chain.id, start as u32, end, chain.backward) {
+                    Some(crate::focus::LazyEntry::Focus(id)) => tree.interaction.focused = Some(id),
+                    // on to the next skipped subtree, unless the chain came round to one it has been in
+                    Some(crate::focus::LazyEntry::Lazy(next)) if !chain.visited.contains(&next) => {
+                        chain.visited.push(next);
+                        chain.id = next;
+                        chain.waits = 0;
+                        crate::lazy::hold(&mut tree.lazies, next);
+                        tree.lazy_enter = Some(chain);
+                        tree.frame_requested = true;
+                    }
+                    // nothing to focus anywhere: focus stays where it was and no frame is asked for
+                    Some(crate::focus::LazyEntry::Lazy(_)) | None => {}
+                }
+            }
         }
     }
     // focus lasts while its widget requests an interaction

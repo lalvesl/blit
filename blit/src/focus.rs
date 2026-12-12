@@ -121,31 +121,49 @@ impl Navigation {
         });
     }
 
-    /// where focus goes when it enters the subtree of the lazy node `start..=end`, which was just built:
-    /// its first (last) stop, else the one Tab reaches after (before) it
-    pub fn enter(&self, start: u32, end: u32, backward: bool) -> Option<LazyEntry> {
-        let within = |node: u32| self.active.is_none_or(|(first, last)| first <= node && node <= last);
-        let stops = || {
-            self.stops
-                .iter()
-                .filter(|stop| stop.tab_index >= 0 && within(stop.node))
-        };
-        let inside = |stop: &&Stop| start <= stop.node && stop.node <= end;
+    /// where focus goes when it enters the subtree of the lazy node `id`, `start..=end`, which was just built: its first
+    /// (last) stop in Tab order, which is the one a Tab would reach first (last), else the stop after (before) the
+    /// subtree
+    pub fn enter(&self, id: Id, start: u32, end: u32, backward: bool) -> Option<LazyEntry> {
+        let order = |stop: &Stop| Self::key(stop.tab_index, stop.node);
+        let inside = self
+            .candidates(None)
+            .filter(|stop| start <= stop.node && stop.node <= end);
         let found = if backward {
-            stops()
-                .rfind(inside)
-                .or_else(|| stops().rfind(|stop| stop.node < start))
-                .or_else(|| stops().next_back())
+            inside.max_by_key(|stop| order(stop))
         } else {
-            stops()
-                .find(inside)
-                .or_else(|| stops().find(|stop| stop.node > end))
-                .or_else(|| stops().next())
-        }?;
-        Some(if found.lazy {
-            LazyEntry::Lazy(found.id)
+            inside.min_by_key(|stop| order(stop))
+        };
+        let (id, lazy) = match found {
+            Some(stop) => (stop.id, stop.lazy),
+            None => self.tab(Some(id), Some(if backward { start } else { end }), backward)?,
+        };
+        Some(if lazy {
+            LazyEntry::Lazy(id)
         } else {
-            LazyEntry::Focus(found.id)
+            LazyEntry::Focus(id)
+        })
+    }
+
+    // positive indices first by index, then the rest in tree order
+    fn key(tab_index: i32, node: u32) -> (u8, i32, u32) {
+        if tab_index > 0 {
+            (0, tab_index, node)
+        } else {
+            (1, 0, node)
+        }
+    }
+
+    // the stops Tab can reach: not removed from the order, inside the open trap, one per group
+    fn candidates(&self, focused: Option<Id>) -> impl Iterator<Item = &Stop> + Clone {
+        let within = move |node: u32| self.active.is_none_or(|(start, end)| start <= node && node <= end);
+        self.stops.iter().filter(move |stop| {
+            stop.tab_index >= 0
+                && within(stop.node)
+                && self
+                    .groups
+                    .iter()
+                    .all(|group| !group.contains(stop.node) || self.representative(group, focused) == Some(stop.id))
         })
     }
 
@@ -297,35 +315,21 @@ impl Navigation {
             .or_else(|| self.members(group).next().map(|stop| stop.id))
     }
 
-    /// the stop Tab moves to from `focused`
+    /// the stop Tab moves to from `focused`, and whether it stands in for a skipped lazy subtree
     fn tab(&self, focused: Option<Id>, focused_node: Option<u32>, backward: bool) -> Option<(Id, bool)> {
         let within = |node: u32| self.active.is_none_or(|(start, end)| start <= node && node <= end);
         let focused_node = focused_node.filter(|&node| within(node));
-        // positive indices first by index, then the rest in tree order
-        let key = |tab_index: i32, node: u32| {
-            if tab_index > 0 {
-                (0, tab_index, node)
-            } else {
-                (1, 0, node)
-            }
-        };
         let current = focused_node.map(|node| {
             let tab_index = self
                 .stops
                 .iter()
                 .find(|stop| Some(stop.id) == focused)
                 .map_or(0, |stop| stop.tab_index);
-            key(tab_index, node)
+            Self::key(tab_index, node)
         });
-        let candidates = self.stops.iter().filter(|stop| {
-            stop.tab_index >= 0
-                && within(stop.node)
-                && self
-                    .groups
-                    .iter()
-                    .all(|group| !group.contains(stop.node) || self.representative(group, focused) == Some(stop.id))
-        });
-        let keyed = candidates.map(|stop| (key(stop.tab_index, stop.node), (stop.id, stop.lazy)));
+        let keyed = self
+            .candidates(focused)
+            .map(|stop| (Self::key(stop.tab_index, stop.node), (stop.id, stop.lazy)));
         let step = match (current, backward) {
             (Some(current), false) => keyed
                 .clone()
@@ -391,16 +395,19 @@ impl<C: Context> Tree<C> {
         let focused = self.interaction.focused;
         let target = match key {
             input::Key::Tab => {
-                let node = focused
-                    .and_then(|id| self.slots.node(id))
-                    .map(|node| node.index() as u32);
-                match self.navigation.tab(focused, node, modifiers.shift()) {
+                // a Tab while focus is still on its way into a skipped subtree goes on from there
+                let from = self.lazy_enter.as_ref().map(|chain| chain.id).or(focused);
+                let node = from.and_then(|id| self.slots.node(id)).map(|node| node.index() as u32);
+                match self.navigation.tab(from, node, modifiers.shift()) {
                     // a skipped lazy subtree is built, and focus enters it once it is
                     Some((id, true)) => {
                         self.wake_lazy(id, modifiers.shift());
                         None
                     }
-                    Some((id, false)) => Some(id),
+                    Some((id, false)) => {
+                        self.lazy_enter = None;
+                        Some(id)
+                    }
                     None => None,
                 }
             }
