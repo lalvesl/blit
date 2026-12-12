@@ -57,6 +57,10 @@ fn the_phases_read_the_clock_the_host_set() {
     render(&mut tree, &mut context, |ui| panel(ui, 30.0, 3));
     let frame = *tree.last_frame_stats();
     assert!(frame.app_ns > 0 && frame.app_ns <= frame.build_ns);
-    assert!(frame.layout_ns >= frame.layout_place_ns + frame.interact_ns);
+    // the phases of the layout have no gap between them
+    assert_eq!(
+        frame.layout_ns,
+        frame.layout_place_ns + frame.layout_motion_ns + frame.layout_order_ns + frame.interact_ns + frame.semantics_ns
+    );
     assert!(frame.paint_ns > 0);
 }
