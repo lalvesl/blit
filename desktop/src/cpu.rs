@@ -27,7 +27,8 @@ impl Backend {
     pub fn new(window: Arc<Window>, text: impl TextSystem, config: Config) -> Result<Self, GraphicsError> {
         let context = Context::new(window.clone())?;
         let surface = Surface::new(&context, window.clone())?;
-        let renderer = Renderer::new(DesktopBuffer::new(1, 1), Box::new(text), config).strategy(Scanline::default());
+        let renderer =
+            Renderer::new(DesktopBuffer::new(1, 1), crate::boxed_text(text), config).strategy(Scanline::default());
         Ok(Self {
             window,
             context,

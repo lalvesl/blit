@@ -62,6 +62,26 @@ pub use self::event_loop::Session;
 pub use self::{context::DesktopContext, event_loop::run, zoom::ZoomControls};
 pub use blit_gui::scale::Scales;
 
+#[cfg(feature = "frame-stats")]
+mod stats_clock {
+    use std::{sync::OnceLock, time::Instant};
+
+    /// nanoseconds since the first read
+    pub fn clock() -> u64 {
+        static ORIGIN: OnceLock<Instant> = OnceLock::new();
+        ORIGIN.get_or_init(Instant::now).elapsed().as_nanos() as u64
+    }
+}
+
+/// boxes the text system, timed when the frame stats are on
+#[cfg(any(feature = "cpu", feature = "wgpu"))]
+fn boxed_text(text: impl blit_gui::text::TextSystem) -> Box<dyn blit_gui::text::TextSystem> {
+    #[cfg(feature = "frame-stats")]
+    return Box::new(blit_gui::text::Profiled(Box::new(text)));
+    #[cfg(not(feature = "frame-stats"))]
+    Box::new(text)
+}
+
 #[cfg(feature = "accesskit")]
 mod access;
 mod clipboard;

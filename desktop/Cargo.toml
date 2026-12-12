@@ -13,6 +13,8 @@ cpu = ["dep:blit-cpu", "blit-cpu/std", "dep:softbuffer"]
 wgpu = ["dep:blit-wgpu", "dep:pollster", "dep:wgpu"]
 gles = ["wgpu", "wgpu?/gles"]
 nightly = ["blit-executor/nightly"]
+# per frame durations and counters of the tree in `DesktopContext::frame_stats`, from an `Instant` clock
+frame-stats = ["blit/frame-stats", "blit-gui/frame-stats", "blit-cpu?/frame-stats"]
 
 [package.metadata.docs.rs]
 features = ["cpu", "wgpu"]

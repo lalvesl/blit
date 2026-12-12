@@ -153,6 +153,8 @@ where
                 paint: desktop.profiler.register("paint"),
             };
             desktop.graphics.register_profiler(&mut desktop.profiler);
+            #[cfg(feature = "frame-stats")]
+            blit::stats::set_clock(crate::stats_clock::clock);
             let mut runner = Runner {
                 app,
                 executor,
@@ -535,6 +537,8 @@ impl<A: Application> Runner<A> {
         );
         let desktop = self.context.as_mut();
         desktop.profiler.mark(stages.paint, || self.started_at.elapsed());
+        #[cfg(feature = "frame-stats")]
+        let render_start = blit::stats::now();
         let presented = match desktop.graphics.render(&mut desktop.profiler, self.started_at) {
             Ok(presented) => presented,
             Err(error) => {
@@ -542,6 +546,12 @@ impl<A: Application> Runner<A> {
                 return self.fail(event_loop, error);
             }
         };
+        #[cfg(feature = "frame-stats")]
+        {
+            let stats = self.tree.last_frame_stats_mut();
+            stats.raster_ns = blit::stats::now().saturating_sub(render_start);
+            desktop.frame_stats = *stats;
+        }
         if presented {
             desktop.profiler.finish_frame();
         } else {

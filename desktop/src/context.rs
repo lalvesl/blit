@@ -25,6 +25,12 @@ pub struct DesktopContext<G> {
     pub safe_area: Sides<f32>,
     /// logical height of the window covered by the on-screen keyboard, zero when hidden or unknown
     pub keyboard_inset: f32,
+    /// what the latest frame cost, by phase, see [`blit::stats::FrameStats`]
+    ///
+    /// the clock is an `Instant`, `raster_ns` is the graphics backend's whole `render`, presenting included, and the
+    /// commands, damage and presented pixels are not filled
+    #[cfg(feature = "frame-stats")]
+    pub frame_stats: blit::stats::FrameStats,
     pub(crate) clipboard: Option<Clipboard>,
     pub(crate) paste_requested: bool,
     pub(crate) pending_paste: Option<String>,
@@ -56,6 +62,8 @@ impl<G: GraphicsBackend> DesktopContext<G> {
             zoom_controls: ZoomControls::DEFAULT,
             safe_area: Sides::default(),
             keyboard_inset: 0.0,
+            #[cfg(feature = "frame-stats")]
+            frame_stats: Default::default(),
             clipboard,
             paste_requested: false,
             pending_paste: None,
