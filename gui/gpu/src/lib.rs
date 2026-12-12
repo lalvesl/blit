@@ -924,6 +924,8 @@ impl Renderer {
         for renderer in &self.renderers {
             (renderer.finish)(renderer.value);
         }
+        // the one end of the text frame, `reset_frame` before the next build must not repeat it
+        self.text.finish_frame();
         self.reset_frame();
         if let Err(error) = result {
             std::panic::resume_unwind(error);
@@ -936,6 +938,9 @@ impl Renderer {
     }
 
     /// clears pending inputs before a new frame
+    ///
+    /// it can be called any number of times, it does not end the frame of the text system: rendering does, once,
+    /// so text runs registered by the last build stay valid for the next
     pub fn reset_frame(&mut self) {
         self.list.clear();
         self.replays.clear();
@@ -943,7 +948,6 @@ impl Renderer {
         self.paint_clip = 0;
         self.paint_clips.clear();
         self.scratch.reset();
-        self.text.finish_frame();
         self.images.retain(|image| !image.handle.is_uniquely_owned());
     }
 }

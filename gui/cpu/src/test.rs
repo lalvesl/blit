@@ -2611,3 +2611,116 @@ fn text_scale_change_regrows_nodes_on_the_same_renderer_and_tree() {
     let after = area.get().unwrap();
     assert!(after.width > before.width * 1.9 && after.height > before.height * 1.9);
 }
+
+/// a text system with the lifetime rules of one that caches runs, as `blit-web` does: a run survives a
+/// `finish_frame` only if the frame asked for it. it counts the runs it had to create and the frames it ended
+struct Lifetimes {
+    inner: Box<dyn TextSystem>,
+    live: alloc::collections::BTreeSet<u64>,
+    used: alloc::collections::BTreeSet<u64>,
+    counts: alloc::rc::Rc<core::cell::Cell<[u32; 3]>>,
+}
+
+impl TextSystem for Lifetimes {
+    fn rich_text(&mut self, text: &str, spans: &[Span<'_>], style: TextStyle) -> blit_gui::text::TextRun {
+        let run = self.inner.rich_text(text, spans, style);
+        let mut counts = self.counts.get();
+        counts[usize::from(!self.live.contains(&run.0))] += 1;
+        self.counts.set(counts);
+        self.used.insert(run.0);
+        run
+    }
+
+    fn measure(
+        &mut self,
+        text: blit_gui::text::TextRun,
+        max_width: Option<f32>,
+        options: blit_gui::text::TextOptions,
+    ) -> blit::Fit<blit::LogicalSize> {
+        self.inner.measure(text, max_width, options)
+    }
+
+    fn offset_at_position(
+        &mut self,
+        area: LogicalRect,
+        request: &blit_gui::text::TextRequest,
+        position: blit::LogicalPoint,
+    ) -> usize {
+        self.inner.offset_at_position(area, request, position)
+    }
+
+    fn caret_rect(
+        &mut self,
+        area: LogicalRect,
+        request: &blit_gui::text::TextRequest,
+        offset: usize,
+        upstream: bool,
+    ) -> LogicalRect {
+        self.inner.caret_rect(area, request, offset, upstream)
+    }
+
+    fn range_rects<'a>(
+        &mut self,
+        area: LogicalRect,
+        request: &blit_gui::text::TextRequest,
+        range: Range<usize>,
+        scratch: &'a blit::ScratchBuffer,
+    ) -> blit::Scratch<'a, LogicalRect> {
+        self.inner.range_rects(area, request, range, scratch)
+    }
+
+    fn resolve<'a>(
+        &mut self,
+        area: LogicalRect,
+        request: &blit_gui::text::TextRequest,
+        scale: f32,
+        scratch: &'a blit::ScratchBuffer,
+    ) -> blit::Scratch<'a, blit_gui::text::PositionedGlyph> {
+        self.inner.resolve(area, request, scale, scratch)
+    }
+
+    fn rasterize(&mut self, key: blit_gui::text::GlyphKey) -> blit_gui::text::GlyphImage {
+        self.inner.rasterize(key)
+    }
+
+    fn finish_frame(&mut self) {
+        self.inner.finish_frame();
+        self.live = core::mem::take(&mut self.used);
+        let mut counts = self.counts.get();
+        counts[2] += 1;
+        self.counts.set(counts);
+    }
+}
+
+#[test]
+fn a_frame_ends_the_text_frame_once_so_the_next_frame_reuses_its_runs() {
+    // `[hits, misses, ended frames]`
+    let counts = alloc::rc::Rc::new(core::cell::Cell::new([0; 3]));
+    let text = Lifetimes {
+        inner: text_system(),
+        live: Default::default(),
+        used: Default::default(),
+        counts: counts.clone(),
+    };
+    let mut renderer = Renderer::new(VecBuffer::<Xrgb8888>::new(64, 16), Box::new(text), renderer_config());
+    let area = LogicalRect::new(0.0, 0.0, 64.0, 16.0);
+    let frame = |renderer: &mut Renderer<VecBuffer<Xrgb8888>>| {
+        // what a host does: reset, build (which registers the runs), paint, render
+        renderer.reset_frame();
+        let _ = renderer.text().text_run("hello", TextStyle::new());
+        let _ = renderer.text().text_run("world", TextStyle::new());
+        renderer.paint(area, &Clear);
+        renderer.render(1);
+        counts.replace([0, 0, counts.get()[2]])
+    };
+    let first = frame(&mut renderer);
+    assert_eq!((first[0], first[1]), (0, 2), "the first frame creates both runs");
+    let second = frame(&mut renderer);
+    assert_eq!((second[0], second[1]), (2, 0), "the second finds both cached");
+    // one end per rendered frame, however many times the host resets
+    renderer.reset_frame();
+    renderer.reset_frame();
+    assert_eq!(counts.get()[2], 2);
+    let third = frame(&mut renderer);
+    assert_eq!((third[0], third[1]), (2, 0));
+}

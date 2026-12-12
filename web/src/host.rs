@@ -384,7 +384,7 @@ impl Host {
         let info = FrameInfo::new(Size::new(width as f32 / self.scale, height as f32 / self.scale))
             .obscured_bottom(self.obscured_bottom);
         let no_input = self.inputs.is_empty().then_some(Input::None);
-        self.context.renderer.reset_frame();
+        // `render` ends the frame of the text system, ending it here too would drop every run the next build reuses
         let inputs = std::mem::take(&mut self.inputs);
         for input in inputs.into_iter().chain(no_input) {
             self.build(info, input);

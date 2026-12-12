@@ -61,7 +61,7 @@ fn set(object: &Object, key: &str, value: JsValue) {
 }
 
 fn text(object: &Object, prefix: &str, totals: &TextTotals) {
-    for (index, kind) in ["shape", "measure", "resolve", "raster"].into_iter().enumerate() {
+    for (index, kind) in ["shape", "measure", "resolve", "raster", "hit", "miss"].into_iter().enumerate() {
         set(object, &format!("{prefix}_{kind}_ms"), ms(totals.ns[index]));
         set(
             object,

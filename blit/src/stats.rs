@@ -31,7 +31,11 @@ pub const TEXT_SHAPE: usize = 0;
 pub const TEXT_MEASURE: usize = 1;
 pub const TEXT_RESOLVE: usize = 2;
 pub const TEXT_RASTER: usize = 3;
-const TEXT_KINDS: usize = 4;
+/// a layout the text system had cached, counted in `calls` only
+pub const TEXT_HIT: usize = 4;
+/// a layout the text system had to build, counted in `calls` only
+pub const TEXT_MISS: usize = 5;
+pub const TEXT_KINDS: usize = 6;
 
 static TEXT_NS: [AtomicU64; TEXT_KINDS] = [const { AtomicU64::new(0) }; TEXT_KINDS];
 static TEXT_CALLS: [AtomicU64; TEXT_KINDS] = [const { AtomicU64::new(0) }; TEXT_KINDS];
@@ -109,8 +113,9 @@ pub struct FrameStats {
     pub raster_ns: u64,
     /// handing the pixels to the system, set by the host
     pub present_ns: u64,
-    /// text systems time by phase, `[shape, measure, resolve, rasterize]`. shaping happens in the build,
-    /// measuring in the layout, resolving in the paint and rasterizing in the raster
+    /// text systems time by phase, `[shape, measure, resolve, rasterize, hit, miss]`. shaping happens in the build,
+    /// measuring in the layout, resolving in the paint and rasterizing in the raster. `hit` and `miss` count the
+    /// layouts a text system served from its cache and built, they have no duration
     pub text_build: TextTotals,
     pub text_layout: TextTotals,
     pub text_paint: TextTotals,

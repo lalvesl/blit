@@ -206,8 +206,12 @@ impl CanvasText {
             max_lines,
         };
         if let Some(layout) = self.layouts.get(&key) {
+            #[cfg(feature = "frame-stats")]
+            blit::stats::add_text(blit::stats::TEXT_HIT, 0);
             return Some(layout.clone());
         }
+        #[cfg(feature = "frame-stats")]
+        blit::stats::add_text(blit::stats::TEXT_MISS, 0);
         let source = self.runs.get_mut(&run.0)?;
         source.used = true;
         let (text, size, face, line_height) = (source.text.clone(), source.size, source.face, source.line_height);

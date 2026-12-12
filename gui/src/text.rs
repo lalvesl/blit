@@ -60,6 +60,11 @@ pub trait TextSystem: 'static {
     /// equal keys must produce identical pixels and bearings
     fn rasterize(&mut self, key: GlyphKey) -> GlyphImage;
 
+    /// ends a frame: runs, glyph keys and layouts that no build asked for since the previous call may be dropped
+    ///
+    /// a renderer calls it once per rendered frame, after the frame is drawn. what the next build registers or asks
+    /// for again stays valid, so a second call before that build (a host that resets the frame again) leaves the
+    /// system with nothing to reuse and must not happen
     fn finish_frame(&mut self);
 
     /// multiplies every font size and absolute line height before shaping

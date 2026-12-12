@@ -269,10 +269,16 @@ impl TextRenderer {
         }
     }
 
-    pub fn finish_frame(&mut self) {
+    /// drops what was recorded for a frame that is not rendered, the text system keeps its runs
+    pub fn reset_frame(&mut self) {
         self.prepared.clear();
         self.runs.clear();
         self.scratch.reset();
+    }
+
+    /// ends the frame of the text system, once per rendered frame
+    pub fn finish_frame(&mut self) {
+        self.reset_frame();
         self.glyphs.trim_to_weight();
         self.system.finish_frame();
     }

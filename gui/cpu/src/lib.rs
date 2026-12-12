@@ -360,6 +360,8 @@ impl<B: PixelBuffer, S: RenderStrategy<B>, D: DamageTracker> Renderer<B, S, D> {
         for renderer in &mut self.renderers {
             (renderer.finish)(renderer);
         }
+        // the one end of the text frame, `reset_frame` before the next build must not repeat it
+        self.context.text.finish_frame();
         self.reset_frame();
     }
 
@@ -404,13 +406,16 @@ impl<B: PixelBuffer, S: RenderStrategy<B>, D: DamageTracker> Renderer<B, S, D> {
     }
 
     /// clears pending inputs before a new frame
+    ///
+    /// it can be called any number of times, it does not end the frame of the text system: `render` does, once,
+    /// so text runs registered by the last build stay valid for the next
     pub fn reset_frame(&mut self) {
         let context = &mut self.context;
         context.list.clear();
         context.replays.clear();
         context.reads_framebuffer = false;
         context.clips.clear();
-        context.text.finish_frame();
+        context.text.reset_frame();
         context.images.retain(|image| !image.handle.is_uniquely_owned());
         self.paint_clip = 0;
         self.paint_clips.clear();
