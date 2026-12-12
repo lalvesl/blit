@@ -21,6 +21,7 @@ use crate::{
     forms::Forms,
     ime::Ime,
     mirror::Mirror,
+    present,
     wheel::WheelLatch,
 };
 
@@ -69,6 +70,8 @@ pub struct Host {
     /// the last keydown mapped to a key, otherwise a soft keyboard sends the edit as an input event
     pub key_handled: bool,
     rgba: Vec<u8>,
+    /// the rectangles `present` copies
+    spans: Vec<crate::present::Span>,
     /// the host itself, for event handlers that wake it
     pub shared: Weak<RefCell<Host>>,
     /// forms the app submitted, which wait for the controls to hold the frame's text
@@ -134,6 +137,7 @@ impl Host {
             paste_key: false,
             key_handled: false,
             rgba: Vec::new(),
+            spans: Vec::new(),
             shared: Weak::new(),
             submits: Vec::new(),
             confirms: Vec::new(),
@@ -420,29 +424,9 @@ impl Host {
         let commands = self.context.renderer.command_count();
         self.context.renderer.render(1);
         #[cfg(feature = "frame-stats")]
-        let (damage_px, present_px) = {
-            let renderer = &mut self.context.renderer;
-            let screen = renderer.screen();
-            let (mut sum, mut bounds) = (0u64, None::<(i32, i32, i32, i32)>);
-            for rect in renderer.damage() {
-                let (x0, y0) = (rect.x.max(0), rect.y.max(0));
-                let (x1, y1) = (
-                    (rect.x + rect.width).min(screen.width),
-                    (rect.y + rect.height).min(screen.height),
-                );
-                if x0 < x1 && y0 < y1 {
-                    sum += ((x1 - x0) as u64) * ((y1 - y0) as u64);
-                    bounds = Some(bounds.map_or((x0, y0, x1, y1), |(a, b, c, d)| {
-                        (a.min(x0), b.min(y0), c.max(x1), d.max(y1))
-                    }));
-                }
-            }
-            let copied = bounds.map_or(0, |(a, b, c, d)| ((c - a) as u64) * ((d - b) as u64));
-            (sum, copied)
-        };
-        #[cfg(feature = "frame-stats")]
         let present_start = crate::profile::now();
-        self.present();
+        #[cfg_attr(not(feature = "frame-stats"), allow(unused_variables))]
+        let presented = self.present();
         #[cfg(feature = "frame-stats")]
         let present_end = crate::profile::now();
         let physical = f64::from(self.scale) / self.pixels_per_css;
@@ -474,8 +458,8 @@ impl Host {
             let stats = self.tree.last_frame_stats_mut();
             stats.text_raster = blit::stats::TextTotals::read().since(raster_text);
             stats.commands = commands as u32;
-            stats.damage_px = damage_px;
-            stats.present_px = present_px;
+            stats.damage_px = presented.0;
+            stats.present_px = presented.1;
             let stats = *stats;
             crate::profile::publish(
                 &stats,
@@ -494,11 +478,12 @@ impl Host {
         }
     }
 
-    /// copies the union of the damaged rectangles into the canvas
-    fn present(&mut self) {
+    /// copies the damage into the canvas, a copy for each part of it that is not worth joining to a neighbour, see
+    /// [`present::merge`]. returns the pixels damaged and the pixels copied
+    fn present(&mut self) -> (u64, u64) {
         let renderer = &mut self.context.renderer;
         let screen = renderer.screen();
-        let mut bounds: Option<(i32, i32, i32, i32)> = None;
+        self.spans.clear();
         for rect in renderer.damage() {
             let (x0, y0) = (rect.x.max(0), rect.y.max(0));
             let (x1, y1) = (
@@ -506,30 +491,32 @@ impl Host {
                 (rect.y + rect.height).min(screen.height),
             );
             if x0 < x1 && y0 < y1 {
-                bounds = Some(match bounds {
-                    Some((a, b, c, d)) => (a.min(x0), b.min(y0), c.max(x1), d.max(y1)),
-                    None => (x0, y0, x1, y1),
-                });
+                self.spans.push([x0, y0, x1, y1]);
             }
         }
-        let Some((x0, y0, x1, y1)) = bounds else { return };
-        let (x0, y0, x1, y1) = (x0 as usize, y0 as usize, x1 as usize, y1 as usize);
+        let damaged = present::pixels(&self.spans);
+        present::merge(&mut self.spans, present::CALL_COST);
+        let copied = present::pixels(&self.spans);
         let stride = screen.width as usize;
         let pixels = renderer.buffer().pixels();
         // putImageData wants r, g, b, a bytes in memory, which is what the little endian pixel holds
         debug_assert_eq!(Pixel::from_rgb(1, 2, 3).raw().to_le_bytes(), [1, 2, 3, 255]);
         // safety: the pixel is a transparent u32 with no padding, and the bytes are borrowed with the pixels
         let bytes = unsafe { std::slice::from_raw_parts(pixels.as_ptr().cast::<u8>(), std::mem::size_of_val(pixels)) };
-        self.rgba.clear();
-        for y in y0..y1 {
-            self.rgba
-                .extend_from_slice(&bytes[(y * stride + x0) * 4..(y * stride + x1) * 4]);
+        for &[x0, y0, x1, y1] in &self.spans {
+            let (x0, y0, x1, y1) = (x0 as usize, y0 as usize, x1 as usize, y1 as usize);
+            self.rgba.clear();
+            for y in y0..y1 {
+                self.rgba
+                    .extend_from_slice(&bytes[(y * stride + x0) * 4..(y * stride + x1) * 4]);
+            }
+            if let Ok(image) =
+                ImageData::new_with_u8_clamped_array_and_sh(Clamped(&self.rgba), (x1 - x0) as u32, (y1 - y0) as u32)
+            {
+                let _ = self.surface.put_image_data(&image, x0 as f64, y0 as f64);
+            }
         }
-        if let Ok(image) =
-            ImageData::new_with_u8_clamped_array_and_sh(Clamped(&self.rgba), (x1 - x0) as u32, (y1 - y0) as u32)
-        {
-            let _ = self.surface.put_image_data(&image, x0 as f64, y0 as f64);
-        }
+        (damaged, copied)
     }
 
     /// when the next frame is due, like the desktop `about_to_wait`
