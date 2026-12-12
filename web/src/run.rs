@@ -11,6 +11,7 @@ use crate::{
     ime::Ime,
     mirror::Mirror,
     preferences,
+    proxy::{Mailbox, Waker, WebProxy},
     text::{CanvasText, Epoch},
 };
 
@@ -23,6 +24,20 @@ pub fn run(
     config: WebConfig,
     app: impl FnMut(Ui<'_, WebContext>) + 'static,
 ) -> Result<(), JsValue> {
+    run_with_input(canvas, config, |()| {}, app).map(drop)
+}
+
+/// like [`run`], and returns the handle that sends values to the app and wakes it from outside the frame loop
+///
+/// `input` receives the values sent with [`WebProxy::send`], in order, at the start of the frame that follows them
+/// and before the build. it runs inside the frame loop, so it only updates the state the app reads, which it
+/// shares with `app` (an `Rc<RefCell<_>>`) as the page has one thread. see the crate documentation for an example
+pub fn run_with_input<T: 'static>(
+    canvas: HtmlCanvasElement,
+    config: WebConfig,
+    mut input: impl FnMut(T) + 'static,
+    app: impl FnMut(Ui<'_, WebContext>) + 'static,
+) -> Result<WebProxy<T>, JsValue> {
     let window = web_sys::window().ok_or("no window")?;
     let style = canvas.style();
     // the browser must not pan or zoom the page under a touch that blit is handling
@@ -69,6 +84,14 @@ pub fn run(
         config.background,
     )));
     host.borrow_mut().shared = Rc::downgrade(&host);
+    let waker = Waker::new(&host);
+    let mailbox = Rc::new(Mailbox::<T>::default());
+    {
+        let mut guard = host.borrow_mut();
+        guard.context.waker = Some(waker.clone());
+        let mailbox = mailbox.clone();
+        guard.deliver = Some(Box::new(move || mailbox.deliver(&mut input)));
+    }
     let weak = Rc::downgrade(&host);
     host.borrow().context.images.set_waker(move || {
         if let Some(host) = weak.upgrade() {
@@ -93,7 +116,7 @@ pub fn run(
         Accessibility::On => host.borrow_mut().set_accessibility(true),
     }
     request(&host);
-    Ok(())
+    Ok(WebProxy::new(waker, mailbox))
 }
 
 /// loads a font and, once it is ready, measures and draws the text again

@@ -32,6 +32,8 @@ pub struct WebContext {
     pub(crate) images: crate::image::WebImageLoader,
     pub(crate) accessibility: bool,
     pub(crate) accessibility_request: Option<bool>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) waker: Option<crate::proxy::Waker>,
 }
 
 impl WebContext {
@@ -49,6 +51,8 @@ impl WebContext {
             images: Default::default(),
             accessibility: false,
             accessibility_request: None,
+            #[cfg(target_arch = "wasm32")]
+            waker: None,
         }
     }
 
@@ -85,6 +89,15 @@ impl WebContext {
     pub(crate) fn poll_images(&mut self) -> usize {
         use blit_gui::loader::ImageLoader as _;
         self.images.poll(&mut self.renderer)
+    }
+
+    /// a handle that asks for a frame from outside the build, from a closure of the page or a future
+    ///
+    /// see [`Waker::request_frame`](crate::Waker::request_frame) and the "waking the app from outside" section of
+    /// the crate documentation
+    #[cfg(target_arch = "wasm32")]
+    pub fn waker(&self) -> crate::proxy::Waker {
+        self.waker.clone().expect("the host sets the waker when it starts")
     }
 
     /// whether the dom mirror of the semantic tree is on, see [`Accessibility`](crate::Accessibility)

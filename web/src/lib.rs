@@ -14,6 +14,33 @@
 //! with a `setTimeout` until the next blit timer otherwise, and not at all when idle. the cpu
 //! renderer draws into a buffer and the damaged part of it is copied to the canvas
 //!
+//! # waking the app from outside
+//!
+//! a page that draws only when something changed has to be told about changes that are not input: a `fetch` that
+//! finishes, a web socket message, an interval of the page. [`run_with_input`] returns a [`WebProxy`], the counterpart
+//! of the desktop `EventLoopProxy`: [`WebProxy::send`] hands the app a value and draws a frame,
+//! [`WebProxy::request_frame`] only draws one. both are cheap and safe from closures of the browser and from
+//! `wasm_bindgen_futures::spawn_local`, and clone freely, but they live on the page's thread (not `Send`).
+//! [`run`] apps get a [`Waker`] from [`WebContext::waker`] to do the second
+//!
+//! ```ignore
+//! let proxy = blit_web::run_with_input(
+//!     canvas,
+//!     WebConfig::default(),
+//!     // runs at the start of the frame the proxy asked for, with the values sent since the last frame
+//!     { let state = state.clone(); move |text: String| state.borrow_mut().body = Some(text) },
+//!     { let state = state.clone(); move |ui| app::build(ui, &state.borrow()) },
+//! )?;
+//! wasm_bindgen_futures::spawn_local(async move {
+//!     let body = fetch_text("/data.json").await; // any future of the page
+//!     let _ = proxy.send(body); // the frame follows
+//! });
+//! ```
+//!
+//! an app that refreshes itself on a schedule needs no proxy: `ui.timer(Duration)` or `ui.interval(Duration)` in the
+//! build wakes the page at the deadline, with no frame between deadlines. use the proxy for what the page learns
+//! from outside
+//!
 //! # text
 //!
 //! text uses the browser's canvas 2d by default ([`CanvasText`]), which keeps the wasm small and
@@ -53,15 +80,18 @@
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
 mod access;
-mod formsync;
 mod context;
+mod formsync;
 mod keys;
 mod layout;
 mod present;
+mod proxy;
 mod video;
 mod wheel;
 
-pub use self::context::WebContext;
+#[cfg(target_arch = "wasm32")]
+pub use self::proxy::{Waker, WebProxy};
+pub use self::{context::WebContext, proxy::Closed};
 
 #[cfg(target_arch = "wasm32")]
 mod clipboard;
@@ -88,7 +118,7 @@ mod video_dom;
 
 #[cfg(target_arch = "wasm32")]
 pub use self::{
-    run::run,
+    run::{run, run_with_input},
     text::{CanvasText, Epoch},
 };
 #[cfg(target_arch = "wasm32")]

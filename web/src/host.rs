@@ -22,6 +22,7 @@ use crate::{
     ime::Ime,
     mirror::Mirror,
     present,
+    proxy::Nudge,
     wheel::WheelLatch,
 };
 
@@ -78,6 +79,10 @@ pub struct Host {
     submits: Vec<String>,
     /// forms the app confirmed, which are stored once the submit ran
     confirms: Vec<String>,
+    /// a frame was asked for from outside, see [`crate::Waker`]
+    pub wake: Rc<Nudge>,
+    /// hands the values sent through a [`crate::WebProxy`] to the app, and says whether there were any
+    pub deliver: Option<Box<dyn FnMut() -> bool>>,
 }
 
 pub type Shared = Rc<RefCell<Host>>;
@@ -141,6 +146,8 @@ impl Host {
             shared: Weak::new(),
             submits: Vec::new(),
             confirms: Vec::new(),
+            wake: Rc::default(),
+            deliver: None,
         }
     }
 
@@ -287,6 +294,18 @@ impl Host {
         }
     }
 
+    /// takes a mouse or pen move, and says whether a frame is needed for it
+    ///
+    /// a move that changes no widget under the pointer, with nothing pressed and nothing following it, only updates the
+    /// position the next frame reads. with input already waiting a frame is coming and the move joins it
+    pub fn pointer_moved(&mut self, position: LogicalPoint, modifiers: Modifiers) -> bool {
+        if self.inputs.is_empty() && !self.tree.pointer_move_needs_frame(position) {
+            return false;
+        }
+        self.push_input(Input::MouseMove { position, modifiers });
+        true
+    }
+
     /// ends the wheel sequence the latch closed, at the position it last scrolled
     pub fn end_wheel(&mut self, at: Option<(f32, f32)>, modifiers: Modifiers) {
         if let Some((x, y)) = at {
@@ -368,6 +387,17 @@ impl Host {
     fn redraw(&mut self) {
         #[cfg(feature = "frame-stats")]
         let entry = crate::profile::now();
+        if let Some(mut deliver) = self.deliver.take() {
+            // the app takes its values before anything is built
+            let delivered = deliver();
+            self.deliver = Some(deliver);
+            if delivered {
+                self.tree.request_frame();
+            }
+        }
+        if self.wake.take() {
+            self.tree.request_frame();
+        }
         self.sync_size();
         if self.context.poll_images() > 0 {
             self.tree.request_frame();
@@ -530,7 +560,12 @@ impl Host {
     /// when the next frame is due, like the desktop `about_to_wait`
     fn wake(&self) -> Wake {
         let now = self.started_at.elapsed();
-        if self.tree.has_pending_redraw() || !self.inputs.is_empty() || self.paste_ready() || self.forms.watch > 0 {
+        if self.tree.has_pending_redraw()
+            || !self.inputs.is_empty()
+            || self.paste_ready()
+            || self.forms.watch > 0
+            || self.wake.is_set()
+        {
             return Wake::Now;
         }
         match self.tree.next_timer_deadline() {

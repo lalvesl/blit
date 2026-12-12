@@ -83,5 +83,9 @@ crate-type = ["cdylib"]
 name = "video"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "proxy"
+crate-type = ["cdylib"]
+
 [lints]
 workspace = true

@@ -46,7 +46,21 @@ pub(crate) fn listen<E: JsCast + 'static>(
     host: &Shared,
     mut handler: impl FnMut(&mut Host, E) + 'static,
 ) {
-    add(target, name, host, false, move |host, event| handler(host, event));
+    add(target, name, host, false, move |host, event| {
+        handler(host, event);
+        true
+    });
+}
+
+/// like [`listen`] for a handler that says whether the event needs a frame, a move of the pointer that no widget can
+/// tell does not
+fn listen_if<E: JsCast + 'static>(
+    target: &EventTarget,
+    name: &str,
+    host: &Shared,
+    handler: impl FnMut(&mut Host, E) -> bool + 'static,
+) {
+    add(target, name, host, false, handler);
 }
 
 /// like [`listen`] but builds the frame inside the event, which a browser needs to open the
@@ -57,7 +71,10 @@ fn listen_now<E: JsCast + 'static>(
     host: &Shared,
     mut handler: impl FnMut(&mut Host, E) + 'static,
 ) {
-    add(target, name, host, true, move |host, event| handler(host, event));
+    add(target, name, host, true, move |host, event| {
+        handler(host, event);
+        true
+    });
 }
 
 fn add<E: JsCast + 'static>(
@@ -65,7 +82,7 @@ fn add<E: JsCast + 'static>(
     name: &str,
     host: &Shared,
     now: bool,
-    handler: impl FnMut(&mut Host, E) + 'static,
+    handler: impl FnMut(&mut Host, E) -> bool + 'static,
 ) {
     let shared = host.clone();
     let handler = Rc::new(RefCell::new(handler));
@@ -76,17 +93,17 @@ fn add<E: JsCast + 'static>(
         let Ok(mut host) = shared.try_borrow_mut() else {
             let handler = handler.clone();
             DEFERRED.with(|queue| {
-                queue
-                    .borrow_mut()
-                    .push(Box::new(move |host: &mut Host| (handler.borrow_mut())(host, event)));
+                queue.borrow_mut().push(Box::new(move |host: &mut Host| {
+                    (handler.borrow_mut())(host, event);
+                }));
             });
             return;
         };
-        (handler.borrow_mut())(&mut host, event);
+        let wanted = (handler.borrow_mut())(&mut host, event);
         drop(host);
         if now {
             frame(&shared);
-        } else {
+        } else if wanted {
             request(&shared);
         }
     });
@@ -229,7 +246,7 @@ fn scale(host: &Shared) {
 }
 
 fn pointer(host: &Shared, canvas: &web_sys::HtmlCanvasElement) {
-    listen::<web_sys::PointerEvent>(canvas, "pointermove", host, |host, event| {
+    listen_if::<web_sys::PointerEvent>(canvas, "pointermove", host, |host, event| {
         let position = host.logical(event.offset_x(), event.offset_y());
         let modifiers = modifiers(host, &event);
         host.modifiers = modifiers;
@@ -239,10 +256,11 @@ fn pointer(host: &Shared, canvas: &web_sys::HtmlCanvasElement) {
                 position,
                 phase: TouchPhase::Move,
             });
+            true
         } else {
             let ended = host.wheel.moved(event.time_stamp(), (position.x, position.y));
             host.end_wheel(ended, modifiers);
-            host.push_input(Input::MouseMove { position, modifiers });
+            host.pointer_moved(position, modifiers)
         }
     });
     listen_now::<web_sys::PointerEvent>(canvas, "pointerdown", host, |host, event| {
