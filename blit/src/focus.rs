@@ -39,6 +39,16 @@ struct Stop {
     id: Id,
     tab_index: i32,
     focusable: bool,
+    // stands in for the focusable nodes of a skipped lazy subtree, see [`Lazy`]
+    lazy: bool,
+}
+
+/// where an entry into a lazy subtree leads
+pub enum LazyEntry {
+    /// to this stop
+    Focus(Id),
+    /// to another skipped lazy subtree, which has to be built to look further
+    Lazy(Id),
 }
 
 // a node with a scope or group and the last node of its subtree
@@ -95,7 +105,48 @@ impl Navigation {
             id,
             tab_index: 0,
             focusable,
+            lazy: false,
         });
+    }
+
+    /// makes the skipped lazy node a Tab stop that stands in for what its subtree holds
+    pub fn lazy_stop(&mut self, node: NodeId, id: Id) {
+        self.stops.push(Stop {
+            node: node.index() as u32,
+            seq: self.stops.len() as u32,
+            id,
+            tab_index: 0,
+            focusable: true,
+            lazy: true,
+        });
+    }
+
+    /// where focus goes when it enters the subtree of the lazy node `start..=end`, which was just built:
+    /// its first (last) stop, else the one Tab reaches after (before) it
+    pub fn enter(&self, start: u32, end: u32, backward: bool) -> Option<LazyEntry> {
+        let within = |node: u32| self.active.is_none_or(|(first, last)| first <= node && node <= last);
+        let stops = || {
+            self.stops
+                .iter()
+                .filter(|stop| stop.tab_index >= 0 && within(stop.node))
+        };
+        let inside = |stop: &&Stop| start <= stop.node && stop.node <= end;
+        let found = if backward {
+            stops()
+                .rfind(inside)
+                .or_else(|| stops().rfind(|stop| stop.node < start))
+                .or_else(|| stops().next_back())
+        } else {
+            stops()
+                .find(inside)
+                .or_else(|| stops().find(|stop| stop.node > end))
+                .or_else(|| stops().next())
+        }?;
+        Some(if found.lazy {
+            LazyEntry::Lazy(found.id)
+        } else {
+            LazyEntry::Focus(found.id)
+        })
     }
 
     pub fn tab_index(&mut self, node: NodeId, tab_index: i32) {
@@ -247,7 +298,7 @@ impl Navigation {
     }
 
     /// the stop Tab moves to from `focused`
-    fn tab(&self, focused: Option<Id>, focused_node: Option<u32>, backward: bool) -> Option<Id> {
+    fn tab(&self, focused: Option<Id>, focused_node: Option<u32>, backward: bool) -> Option<(Id, bool)> {
         let within = |node: u32| self.active.is_none_or(|(start, end)| start <= node && node <= end);
         let focused_node = focused_node.filter(|&node| within(node));
         // positive indices first by index, then the rest in tree order
@@ -274,7 +325,7 @@ impl Navigation {
                     .iter()
                     .all(|group| !group.contains(stop.node) || self.representative(group, focused) == Some(stop.id))
         });
-        let keyed = candidates.map(|stop| (key(stop.tab_index, stop.node), stop.id));
+        let keyed = candidates.map(|stop| (key(stop.tab_index, stop.node), (stop.id, stop.lazy)));
         let step = match (current, backward) {
             (Some(current), false) => keyed
                 .clone()
@@ -293,7 +344,7 @@ impl Navigation {
                 keyed.min_by_key(|(key, _)| *key)
             }
         })
-        .map(|(_, id)| id)
+        .map(|(_, stop)| stop)
     }
 
     /// the stop an arrow key or Home or End moves to inside the group around `focused`
@@ -343,7 +394,15 @@ impl<C: Context> Tree<C> {
                 let node = focused
                     .and_then(|id| self.slots.node(id))
                     .map(|node| node.index() as u32);
-                self.navigation.tab(focused, node, modifiers.shift())
+                match self.navigation.tab(focused, node, modifiers.shift()) {
+                    // a skipped lazy subtree is built, and focus enters it once it is
+                    Some((id, true)) => {
+                        self.wake_lazy(id, modifiers.shift());
+                        None
+                    }
+                    Some((id, false)) => Some(id),
+                    None => None,
+                }
             }
             _ if modifiers.shift() => None,
             key => focused.and_then(|focused| self.navigation.arrow(key, focused)),

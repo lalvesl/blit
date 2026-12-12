@@ -19,12 +19,18 @@ builder! {
     /// builds again in that frame, like the first time
     ///
     /// the ids of the nodes below are kept while it is skipped, so everything stored under them survives: animations
-    /// that are at rest, timers, the state of interactions. an animation still running is dropped, as one that no
-    /// frame advances would hold the host awake. a timer that falls due builds the subtree
+    /// that are at rest, timers, the state of interactions. an animation still running, and a [`Motion`] in flight,
+    /// are dropped, as one that no frame advances would hold the host awake: they start again when the subtree comes
+    /// back. a timer that falls due builds the subtree
     ///
-    /// the subtree is always built while it holds the focus, a pointer contact that started in it, or a request from
-    /// assistive technology, while the window is resized and until a first build has measured it. the application
-    /// can also name a [`Self::version`], and a new one rebuilds it wherever it is
+    /// the subtree is always built while it holds the focus, a pointer contact that started in it, an out of flow node
+    /// of it is alive (an open popover or menu, see [`Ui::place`]), or a request from assistive technology comes, while
+    /// the window is resized and until a first build has measured it. the application can also name a
+    /// [`Self::version`], and a new one rebuilds it wherever it is
+    ///
+    /// a skipped subtree is one Tab stop, in its place in the order: Tab (Shift+Tab) on it builds the subtree and
+    /// focus goes to its first (last) stop, or on to the next one if it has none, so a skipped section never
+    /// breaks the order. a reader that asks the stand-in node to focus does the same
     ///
     /// what a skipped subtree leaves out cannot be found: [`Ui::node`] of an id inside has no area, and a popover
     /// anchored to a node inside falls back to its parent. an id kept for [`Ui::wake`] brings it back
@@ -65,9 +71,13 @@ impl<'a> Lazy<'a> {
                 stand_in.semantics(
                     Semantics::new(Role::Group)
                         .label(label)
-                        .actions(Actions::SCROLL_INTO_VIEW | Actions::EXPAND),
+                        .actions(Actions::SCROLL_INTO_VIEW | Actions::EXPAND | Actions::FOCUS),
                 );
             }
+            // what Tab would reach inside is out of reach, so the node stands for it: Tab builds the subtree and
+            // focus goes on to the first (last) stop in it
+            let (node, id) = (stand_in.node, stand_in.id);
+            stand_in.tree.navigation.lazy_stop(node, id);
             return false;
         }
         content(ui);
@@ -108,11 +118,20 @@ pub(crate) struct LazyState<T> {
     version: Option<u64>,
     /// builds left that run the closure whatever the position says
     hold: u8,
+    /// whether the subtree held an out of flow node (an open popover or menu) when it was last built
+    placed: bool,
     pub seen: bool,
 }
 
 /// builds that follow a wake, enough for a request that reads the area of a node two frames after
 const HOLD: u8 = 3;
+
+/// builds the lazy node `id` in this and the next builds
+pub(crate) fn hold<T>(lazies: &mut [LazyState<T>], id: Id) {
+    if let Ok(index) = lazies.binary_search_by_key(&id, |state| state.id) {
+        lazies[index].hold = HOLD;
+    }
+}
 
 /// whether `node` lies after the first node of a range, the first being the lazy node itself
 pub(crate) fn inside(ranges: &[(u32, u32)], node: u32) -> bool {
@@ -143,24 +162,34 @@ impl<C: Context> Tree<C> {
                         built: false,
                         version: lazy.version,
                         hold: 0,
+                        placed: false,
                         seen: true,
                     },
                 );
                 index
             }
         };
-        let known = old != Slots::NONE && node.index() != 0;
+        // a node the previous build only stood in for (this lazy node sat in a skipped subtree) has no place yet
+        let known = old != Slots::NONE && node.index() != 0 && !inside(&self.old_ghosts, old);
         let old = old as usize;
         let resized = self.resized;
         if known && self.lazies[index].built {
             // the previous build ran the closure, so the layout it made holds the real size
             let area = self.old_placements[old];
+            let end = self.old_nodes[old].subtree_end as usize;
+            let placed = self.old_nodes[old + 1..=end]
+                .iter()
+                .any(|node| node.place.index().is_some());
             let state = &mut self.lazies[index];
             state.size = area.size();
             state.measured = true;
+            state.placed = placed;
         }
         let measured_width = self.lazies[index].size.width;
         let stale_width = known && self.old_placements[old].width != measured_width;
+        if known && matches!(&self.input, Input::Action { node, action: Action::Focus } if *node == id) {
+            self.lazy_enter = Some((id, false));
+        }
         let engaged = if known {
             self.lazy_engaged(old)
         } else {
@@ -177,7 +206,7 @@ impl<C: Context> Tree<C> {
         if engaged.hold {
             state.hold = HOLD;
         }
-        let held = state.hold > 0;
+        let held = state.hold > 0 || state.placed;
         state.hold = state.hold.saturating_sub(1);
         let build = lazy.eager
             || !known
@@ -190,6 +219,13 @@ impl<C: Context> Tree<C> {
             || near;
         state.built = build;
         (!build).then_some(state.size)
+    }
+
+    /// builds the lazy node `id` for the next frames and has focus enter it, from its end when `backward`
+    pub(crate) fn wake_lazy(&mut self, id: Id, backward: bool) {
+        hold(&mut self.lazies, id);
+        self.lazy_enter = Some((id, backward));
+        self.frame_requested = true;
     }
 
     /// whether something in the subtree at `old` needs it built: focus, a gesture, a request, a timer that is due

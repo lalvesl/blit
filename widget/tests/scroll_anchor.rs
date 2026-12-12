@@ -26,6 +26,7 @@ struct Page {
     anchoring: bool,
     stick_to_end: bool,
     lazy: bool,
+    nested: bool,
     time: Duration,
     built: Cell<usize>,
 }
@@ -39,6 +40,7 @@ impl Page {
             anchoring: true,
             stick_to_end: false,
             lazy: false,
+            nested: false,
             time: Duration::ZERO,
             built: Cell::new(0),
         }
@@ -46,8 +48,13 @@ impl Page {
 
     fn frame(&mut self) {
         self.time += Duration::from_millis(16);
-        let (heights, anchoring, stick_to_end, lazy) =
-            (self.heights.clone(), self.anchoring, self.stick_to_end, self.lazy);
+        let (heights, anchoring, stick_to_end, lazy, nested) = (
+            self.heights.clone(),
+            self.anchoring,
+            self.stick_to_end,
+            self.lazy,
+            self.nested,
+        );
         let built = &self.built;
         built.set(0);
         let state = &mut self.state;
@@ -69,8 +76,15 @@ impl Page {
                             let section = |ui: Ui<'_, TestContext>| {
                                 built.set(built.get() + 1);
                                 let mut inner = ui.layout(flex::column());
-                                let mut leaf = inner.child().key(Scope::ROOT, 1000 + index).ui();
-                                leaf.constrain(Constraints::tight(Size::new(50.0, height)));
+                                let leaf = inner.child().key(Scope::ROOT, 1000 + index).ui();
+                                let fill = |mut ui: Ui<'_, TestContext>| {
+                                    ui.constrain(Constraints::tight(Size::new(50.0, height)));
+                                };
+                                if nested {
+                                    Lazy::new().build(leaf, fill);
+                                } else {
+                                    fill(leaf);
+                                }
                             };
                             if lazy {
                                 Lazy::new().build(item, section);
@@ -168,5 +182,22 @@ fn a_reveal_of_a_node_in_a_lazy_section_builds_it_and_gets_there() {
         "the node is on screen, offset {}",
         page.state.offset
     );
+    assert!(!page.state.is_moving());
+}
+
+#[test]
+fn a_reveal_reaches_a_node_in_a_lazy_subtree_inside_another() {
+    let mut page = Page::new(&[80.0; 12]);
+    page.lazy = true;
+    page.nested = true;
+    page.settle();
+    page.frame();
+    let target = page.id(1000 + 10);
+    assert!(page.tree.visible_rect(target).is_none());
+    page.state.reveal(target);
+    for _ in 0..240 {
+        page.frame();
+    }
+    assert!(page.tree.visible_rect(target).is_some(), "offset {}", page.state.offset);
     assert!(!page.state.is_moving());
 }

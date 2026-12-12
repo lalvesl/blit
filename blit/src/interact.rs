@@ -794,6 +794,23 @@ pub fn resolve<C: Context>(tree: &mut Tree<C>) {
     tree.interaction.focused = tree
         .navigation
         .resolve(&tree.nodes, tree.interaction.focused, cleared, node);
+    // focus asked to enter a lazy subtree that has been built by now
+    if let Some((lazy, backward)) = tree.lazy_enter
+        && let Some(start) = tree.slots.node(lazy).map(|start| start.index())
+        && !crate::lazy::inside(&tree.ghosts, start as u32)
+    {
+        tree.lazy_enter = None;
+        let end = tree.nodes[start].subtree_end;
+        match tree.navigation.enter(start as u32, end, backward) {
+            Some(crate::focus::LazyEntry::Focus(id)) => tree.interaction.focused = Some(id),
+            Some(crate::focus::LazyEntry::Lazy(next)) => {
+                crate::lazy::hold(&mut tree.lazies, next);
+                tree.lazy_enter = Some((next, backward));
+                tree.frame_requested = true;
+            }
+            None => {}
+        }
+    }
     // focus lasts while its widget requests an interaction
     if tree.interaction.focused.is_some_and(|id| node(id).is_none()) {
         tree.interaction.focused = None;

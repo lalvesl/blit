@@ -1,6 +1,9 @@
 use std::cell::{Cell, RefCell};
 
-use blit::{Actions, Lazy, Role, ScrollAnchor, Semantics, input::Input};
+use blit::{
+    Actions, Lazy, Role, ScrollAnchor, Semantics,
+    input::{Input, Key, KeyInput},
+};
 
 use super::*;
 
@@ -48,6 +51,12 @@ struct Page {
     /// the sections whose closure ran in the latest frame
     built: RefCell<Vec<usize>>,
     focus: Cell<Option<usize>>,
+    /// the section that holds the focus as the latest build began
+    focused: Cell<Option<usize>>,
+    /// a section without a focusable node
+    plain: Option<usize>,
+    /// a section that holds an open overlay, a node outside the flow
+    overlay: Option<usize>,
 }
 
 impl Page {
@@ -63,6 +72,7 @@ impl Page {
         input: Input<f32>,
     ) -> Vec<usize> {
         self.built.borrow_mut().clear();
+        self.focused.set(None);
         render_inputs(tree, context, time, [input], |ui| self.build(ui));
         self.built.borrow().clone()
     }
@@ -83,11 +93,19 @@ impl Page {
                 .build(ui, |mut ui| {
                     self.built.borrow_mut().push(index);
                     ui.interact(Watch(|_| false));
-                    ui.semantics(Semantics::new(Role::Button).focusable(true));
+                    ui.semantics(Semantics::new(Role::Button).focusable(self.plain != Some(index)));
                     if self.focus.get() == Some(index) {
                         ui.focus();
                     }
+                    if ui.focused() {
+                        self.focused.set(Some(index));
+                    }
                     let mut rows = ui.layout(Column);
+                    if self.overlay == Some(index) {
+                        rows.child()
+                            .place(Id::ROOT, At(|_| Point::new(0.0, 0.0)))
+                            .insert(Fill('o', Size::new(5.0, 5.0)));
+                    }
                     for _ in 0..ROWS {
                         let mut row = rows.child().item(0.0).ui();
                         row.semantics(Semantics::new(Role::Label));
@@ -384,24 +402,30 @@ fn eager_builds_every_frame() {
 }
 
 #[test]
-fn skipping_cuts_the_work_of_a_frame() {
-    let count = |eager: bool| {
+fn skipping_leaves_the_closures_and_the_nodes_of_far_sections_out_of_a_frame() {
+    let work = |eager: bool| {
         let (mut tree, mut context) = tree(Size::new(20.0, VIEW));
         let page = Page {
             eager,
             ..Page::default()
         };
         measured(&page, &mut tree, &mut context);
-        context.prepared = 0;
-        let before = context.commands.len();
-        let _ = before;
+        // every row of a built section measures once, so the fills of a frame are the work it did
         let built = page.frame(&mut tree, &mut context).len();
-        (built, tree.skipped_nodes())
+        let painted = context
+            .commands
+            .iter()
+            .filter(|command| matches!(command, Paint('r', _)))
+            .count();
+        (built, painted, tree.skipped_nodes())
     };
-    let (lazy_built, skipped) = count(false);
-    let (eager_built, none) = count(true);
+    let (lazy_built, lazy_painted, skipped) = work(false);
+    let (eager_built, eager_painted, none) = work(true);
     assert_eq!((lazy_built, eager_built, none), (2, SECTIONS, 0));
     assert_eq!(skipped, 8 * ROWS);
+    // the painters of the skipped rows are not in the frame either
+    assert_eq!(lazy_painted, 2 * ROWS);
+    assert_eq!(eager_painted, SECTIONS * ROWS);
 }
 
 /// a scroll area of items of the given heights, anchored or not
@@ -621,5 +645,185 @@ fn a_section_wider_than_its_parent_settles_instead_of_flipping_between_widths() 
     for _ in 0..5 {
         assert_eq!(page.frame(&mut tree, &mut context), [0, 1]);
     }
-    assert!(!tree.has_pending_redraw(), "a width that never matches asks for frames for ever");
+    assert!(
+        !tree.has_pending_redraw(),
+        "a width that never matches asks for frames for ever"
+    );
+}
+
+fn tab(shift: bool) -> Input<f32> {
+    Input::Key(KeyInput {
+        modifiers: blit::input::Modifiers::new(shift, false, false, false),
+        ..KeyInput::new(Key::Tab)
+    })
+}
+
+/// presses Tab and runs the frames that follow, returns the section that holds the focus after them
+fn press(page: &Page, tree: &mut Tree<TestContext>, context: &mut TestContext, shift: bool) -> Option<usize> {
+    page.frame_at(tree, context, Duration::ZERO, tab(shift));
+    page.frame(tree, context);
+    page.frame(tree, context);
+    page.focused.get()
+}
+
+#[test]
+fn tab_walks_through_sections_that_are_skipped_without_losing_a_step() {
+    let (mut tree, mut context) = tree(Size::new(20.0, VIEW));
+    let page = Page::default();
+    measured(&page, &mut tree, &mut context);
+    page.focus.set(Some(0));
+    page.frame(&mut tree, &mut context);
+    page.focus.set(None);
+    page.frame(&mut tree, &mut context);
+    assert_eq!(page.focused.get(), Some(0));
+    // sections 2 and up are far from the 40 high view and its preload
+    assert!(tree.skipped_nodes() > 0);
+    for expected in 1..SECTIONS {
+        assert_eq!(
+            press(&page, &mut tree, &mut context, false),
+            Some(expected),
+            "Tab to {expected}"
+        );
+    }
+    // and on from the last one it wraps to the first
+    assert_eq!(press(&page, &mut tree, &mut context, false), Some(0));
+}
+
+#[test]
+fn shift_tab_walks_back_through_skipped_sections_and_wraps_to_the_last() {
+    let (mut tree, mut context) = tree(Size::new(20.0, VIEW));
+    let page = Page::default();
+    measured(&page, &mut tree, &mut context);
+    page.focus.set(Some(0));
+    page.frame(&mut tree, &mut context);
+    page.focus.set(None);
+    page.frame(&mut tree, &mut context);
+    assert_eq!(
+        press(&page, &mut tree, &mut context, true),
+        Some(SECTIONS - 1),
+        "wraps to the last, far away"
+    );
+    for expected in (0..SECTIONS - 1).rev() {
+        assert_eq!(
+            press(&page, &mut tree, &mut context, true),
+            Some(expected),
+            "Shift+Tab to {expected}"
+        );
+    }
+}
+
+#[test]
+fn tab_goes_on_past_a_skipped_section_that_has_nothing_to_focus() {
+    let (mut tree, mut context) = tree(Size::new(20.0, VIEW));
+    let page = Page {
+        plain: Some(4),
+        ..Page::default()
+    };
+    measured(&page, &mut tree, &mut context);
+    page.focus.set(Some(3));
+    // section 3 is far away: scroll to it in steps so it can be focused
+    let mut page = page;
+    for step in 1..=7 {
+        page.offset = step as f32 * 10.0;
+        page.frame(&mut tree, &mut context);
+    }
+    page.focus.set(None);
+    page.offset = 0.0;
+    for _ in 0..6 {
+        page.frame(&mut tree, &mut context);
+    }
+    // section 4 stays skipped unless Tab reaches it, and has no stop: Tab goes on to 5
+    assert_eq!(press(&page, &mut tree, &mut context, false), Some(5));
+    assert_eq!(press(&page, &mut tree, &mut context, true), Some(3), "and back over it");
+}
+
+#[test]
+fn an_open_overlay_keeps_its_section_built() {
+    let (mut tree, mut context) = tree(Size::new(20.0, VIEW));
+    let mut page = Page::default();
+    measured(&page, &mut tree, &mut context);
+    page.overlay = Some(6);
+    for step in 1..=11 {
+        page.offset = step as f32 * 20.0;
+        page.frame(&mut tree, &mut context);
+    }
+    page.frame(&mut tree, &mut context);
+    for step in (0..=11).rev() {
+        page.offset = step as f32 * 20.0;
+        page.frame(&mut tree, &mut context);
+    }
+    page.frame(&mut tree, &mut context);
+    assert!(
+        page.built.borrow().contains(&6),
+        "built far from the view while its overlay is open"
+    );
+    page.overlay = None;
+    page.frame(&mut tree, &mut context);
+    page.frame(&mut tree, &mut context);
+    assert_eq!(*page.built.borrow(), [0, 1], "and let go when it closes");
+}
+
+/// outer sections of three inner lazy rows
+fn nested(
+    tree: &mut Tree<TestContext>,
+    context: &mut TestContext,
+    offset: f32,
+    rows_built: &RefCell<Vec<(usize, usize)>>,
+) {
+    rows_built.borrow_mut().clear();
+    render(tree, context, |ui| {
+        let mut root = ui.layout(Column);
+        let mut panel = root.child().item(0.0).ui();
+        panel.constrain(Constraints::tight(Size::new(20.0, VIEW)));
+        panel.clip();
+        let mut content = panel.layout(Scrolled(offset));
+        let mut list = content.child().ui().layout(Column);
+        for section in 0..SECTIONS {
+            let ui = list.child().key(Scope::ROOT, section).item(0.0).ui();
+            Lazy::new().build(ui, |ui| {
+                let mut rows = ui.layout(Column);
+                for row in 0..ROWS {
+                    let ui = rows.child().item(0.0).ui();
+                    Lazy::new().build(ui, |mut ui| {
+                        rows_built.borrow_mut().push((section, row));
+                        ui.insert(Fill('r', Size::new(20.0, ROW)));
+                    });
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn lazy_subtrees_nest() {
+    let (mut tree, mut context) = tree(Size::new(20.0, VIEW));
+    let rows = RefCell::new(Vec::new());
+    for _ in 0..4 {
+        nested(&mut tree, &mut context, 0.0, &rows);
+    }
+    // far sections build none of their rows, the near ones build the rows near the view
+    let built = rows.borrow().clone();
+    assert!(built.iter().all(|&(section, _)| section < 2), "{built:?}");
+    assert!(built.len() >= 4);
+    assert!(tree.skipped_nodes() >= 8 * ROWS);
+    // scrolling through: every frame paints the four rows of the view, so no inner row is blank
+    for step in 1..=13 {
+        nested(&mut tree, &mut context, (step as f32 * 20.0).min(260.0), &rows);
+        assert!(!tree.lazy_stale(), "offset {}", step * 20);
+        let painted = context
+            .commands
+            .iter()
+            .filter(|command| matches!(command, Paint(_, area) if area.y + area.height > 0.0 && area.y < VIEW))
+            .count();
+        assert_eq!(painted, 4, "step {step}");
+    }
+    // and back to the top, where the first section is rebuilt with its rows
+    for step in (0..13).rev() {
+        nested(&mut tree, &mut context, step as f32 * 20.0, &rows);
+        assert!(!tree.lazy_stale());
+    }
+    for _ in 0..3 {
+        nested(&mut tree, &mut context, 0.0, &rows);
+    }
+    assert!(rows.borrow().iter().all(|&(section, _)| section < 2));
 }

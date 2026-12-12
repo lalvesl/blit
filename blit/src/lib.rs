@@ -330,6 +330,8 @@ pub struct Tree<C: Context> {
     anchors: Vec<lazy::AnchorRequest<C::Scalar>>,
     /// how far the layout moved each anchored scroll's offset, for the next build
     anchor_shifts: Vec<(Id, C::Scalar)>,
+    /// the lazy subtree focus is to enter once it is built, and whether from its end
+    lazy_enter: Option<(Id, bool)>,
     /// focus requested during this build, applied once it resolves
     focus: FocusRequest,
     text_input: Option<TextInputRequest<C::Scalar>>,
@@ -410,6 +412,7 @@ impl<C: Context> Default for Tree<C> {
             old_ghosts: Vec::new(),
             anchors: Vec::new(),
             anchor_shifts: Vec::new(),
+            lazy_enter: None,
             focus: FocusRequest::Keep,
             text_input: None,
             form_fields: Vec::new(),
